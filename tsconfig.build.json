@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src"],
+  "exclude": ["node_modules", "**/*.test.ts"],
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "bin",
+    "declaration": true,
+    "declarationMap": true,
+    "declarationDir": "types"
+  }
+}

@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build output
+bin/
+dist/
+types/
+*.tsbuildinfo
+
+# Test / coverage reports
+reports/
+coverage/
+
+# Chrome persistent profiles (kept OUTSIDE the repo; never commit any profile)
+*profile*/
+.meet-ai-bot-*-profile/
+
+# Transcript / stream output (may contain real meeting content)
+meet-stream.jsonl
+meet-stream.txt
+*.jsonl
+*.txt
+
+# Screenshots (may show a real meeting)
+screenshots/
+*.png
+
+# Logs
+*.log
+run.log
+
+# Credentials / secrets / env (never commit any credential value)
+.env
+*.env
+*.secret
+sk/
+
+# Editor / OS cruft
+*.bak
+.DS_Store
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore

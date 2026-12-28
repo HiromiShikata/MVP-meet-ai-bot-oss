@@ -1,0 +1,42 @@
+{
+  "name": "meet-ai-bot-mvp",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Meeting bot that signs into Google, joins a Google Meet, enables Japanese live captions, and streams finalized caption lines to local files for real-time AI consumption.",
+  "main": "bin/adapter/entry-points/cli/index.js",
+  "bin": {
+    "meet-ai-bot": "./bin/adapter/entry-points/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p ./tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "prettier": "prettier --write 'src/**/*.ts'",
+    "test": "jest"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "playwright": "^1.66.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
+    "ignore": "7.0.17",
+    "jest": "^30.5.2",
+    "prettier": "^3.10.2",
+    "ts-jest": "^29.4.15",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-eslint": "^8.75.0"
+  },
+  "overrides": {
+    "glob": "15.0.3",
+    "minimatch": "11.0.13"
+  }
+}

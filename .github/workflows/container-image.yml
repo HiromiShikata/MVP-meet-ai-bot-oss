@@ -1,0 +1,37 @@
+name: Container image
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - tsconfig.build.json
+      - src/**
+      - docker/**
+      - scripts/container-smoke-test.sh
+      - .github/workflows/container-image.yml
+concurrency:
+  group: container-image-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  container-image:
+    name: container-image
+    # Docker needs a privileged runner; ubuntu-slim runs unprivileged and cannot run docker build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image and run the smoke test (no push)
+        run: scripts/container-smoke-test.sh

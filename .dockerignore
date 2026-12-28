@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+bin
+types
+coverage
+reports
+screenshots
+*.log
+*.jsonl
+*.txt
+*.mp4
+.env
+.env.*
+*.env
+*profile*/
