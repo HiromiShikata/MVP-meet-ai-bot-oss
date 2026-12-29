@@ -47,15 +47,13 @@ const createRepository = (
   sleeper: Sleeper,
   readNowMilliseconds: () => number,
 ) =>
-  new (PipeWireVoiceAudioDeviceRepository as unknown as new (
-    runCommand: CommandRunner,
-    sleeper: Sleeper,
-    readNowMilliseconds: () => number,
-  ) => PipeWireVoiceAudioDeviceRepository)(
-    runCommand,
-    sleeper,
-    readNowMilliseconds,
-  );
+  new (
+    PipeWireVoiceAudioDeviceRepository as unknown as new (
+      runCommand: CommandRunner,
+      sleeper: Sleeper,
+      readNowMilliseconds: () => number,
+    ) => PipeWireVoiceAudioDeviceRepository
+  )(runCommand, sleeper, readNowMilliseconds);
 
 describe('parsePipeWireNodeNames', () => {
   it('returns names from PipeWire node entries only', () => {
@@ -95,7 +93,7 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
           ? { exitCode: 0, stdout: '[]', stderr: '' }
           : command === 'pw-link' && args[0] === '--output'
             ? { exitCode: 0, stdout: portListing(allPorts), stderr: '' }
-          : { exitCode: 0, stdout: '', stderr: '' };
+            : { exitCode: 0, stdout: '', stderr: '' };
       },
       fakeSleeper.sleeper,
       fakeSleeper.readNowMilliseconds,
@@ -173,7 +171,7 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
             }
           : command === 'pw-link' && args[0] === '--output'
             ? { exitCode: 0, stdout: portListing(allPorts), stderr: '' }
-          : { exitCode: 1, stdout: '', stderr: 'File exists' };
+            : { exitCode: 1, stdout: '', stderr: 'File exists' };
       },
       fakeSleeper.sleeper,
       fakeSleeper.readNowMilliseconds,
@@ -203,7 +201,7 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
           ? { exitCode: 0, stdout: '[]', stderr: '' }
           : command === 'pw-link' && args[0] === '--output'
             ? { exitCode: 1, stdout: '', stderr: 'link unavailable' }
-          : { exitCode: 1, stdout: '', stderr: 'link unavailable' },
+            : { exitCode: 1, stdout: '', stderr: 'link unavailable' },
       fakeSleeper.sleeper,
       fakeSleeper.readNowMilliseconds,
     );
@@ -214,11 +212,7 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
 
   it('waits for all linked ports before creating links', async () => {
     const fakeSleeper = createFakeSleeper(() => 0);
-    const listings = [
-      allPorts.slice(0, 6),
-      allPorts.slice(0, 7),
-      allPorts,
-    ];
+    const listings = [allPorts.slice(0, 6), allPorts.slice(0, 7), allPorts];
     let listingIndex = 0;
     const calls: { command: string; args: string[] }[] = [];
     const repository = createRepository(
@@ -250,10 +244,13 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
       ),
     ).toHaveLength(3);
     expect(
-      calls.filter(({ command, args }) => command === 'pw-link' && args[0] === '--output')[0]
-        .args,
+      calls.filter(
+        ({ command, args }) => command === 'pw-link' && args[0] === '--output',
+      )[0].args,
     ).toEqual(['--output', '--input']);
-    expect(calls.filter(({ command }) => command === 'pw-link')).toHaveLength(7);
+    expect(calls.filter(({ command }) => command === 'pw-link')).toHaveLength(
+      7,
+    );
     expect(fakeSleeper.readNowMilliseconds()).toBe(200);
   });
 
