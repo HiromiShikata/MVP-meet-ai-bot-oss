@@ -78,3 +78,48 @@ describe('DevDependencyMinimumVersions', () => {
     },
   );
 });
+
+const isAtMostVersion = (
+  version: string,
+  maximum: { major: number; minor: number; patch: number },
+): boolean => {
+  const [major, minor, patch] = version.split('.').map(Number);
+  return (
+    major < maximum.major ||
+    (major === maximum.major && minor < maximum.minor) ||
+    (major === maximum.major &&
+      minor === maximum.minor &&
+      patch <= maximum.patch)
+  );
+};
+
+describe('TransitiveDependencyMaximumVersions', () => {
+  test.each([
+    {
+      packagePath: 'node_modules/path-scurry',
+      maximum: { major: 4, minor: 1, patch: 5 },
+    },
+    {
+      packagePath: 'node_modules/ts-api-utils',
+      maximum: { major: 2, minor: 5, patch: 0 },
+    },
+    {
+      packagePath: 'node_modules/@isaacs/nonrecursive-glob-match',
+      maximum: { major: 1, minor: 1, patch: 10 },
+    },
+  ])(
+    'pins $packagePath in package-lock.json to no newer than the 7-day release cutoff',
+    ({ packagePath, maximum }) => {
+      const lockedVersion = readLockedVersion(packagePath);
+      expect({
+        packagePath,
+        lockedVersion,
+        isAtMostMaximumVersion: isAtMostVersion(lockedVersion, maximum),
+      }).toEqual({
+        packagePath,
+        lockedVersion,
+        isAtMostMaximumVersion: true,
+      });
+    },
+  );
+});
