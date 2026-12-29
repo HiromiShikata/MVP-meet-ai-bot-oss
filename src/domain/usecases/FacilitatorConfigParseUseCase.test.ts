@@ -1,8 +1,5 @@
 import { parseFacilitatorConfig } from './FacilitatorConfigParseUseCase';
-
-type BotImageFileRepository = {
-  exists: (botImagePath: string) => boolean;
-};
+import type { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 const validRaw = {
   facilitatorName: 'Facilitator',
