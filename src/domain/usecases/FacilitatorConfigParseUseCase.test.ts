@@ -21,6 +21,8 @@ const existingBotImagePaths = new Set([
   '/images/bot.JPEG',
   '/images/bot.gif',
   '/images/.png',
+  '/images/.bot.png',
+  '/images/..png',
 ]);
 
 const botImageFileRepository: BotImageFileRepository = {
@@ -161,6 +163,8 @@ describe('parseFacilitatorConfig', () => {
     ['mixed-case jpg', '/images/bot.JpG'],
     ['lowercase jpeg', '/images/bot.jpeg'],
     ['uppercase jpeg', '/images/bot.JPEG'],
+    ['hidden png', '/images/.bot.png'],
+    ['double-dot png', '/images/..png'],
   ])('accepts an existing %s bot image', (_label, botImagePath) => {
     expect(parse({ ...validRaw, botImagePath }).botImagePath).toBe(botImagePath);
   });
