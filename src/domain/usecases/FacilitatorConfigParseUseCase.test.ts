@@ -166,7 +166,9 @@ describe('parseFacilitatorConfig', () => {
     ['hidden png', '/images/.bot.png'],
     ['double-dot png', '/images/..png'],
   ])('accepts an existing %s bot image', (_label, botImagePath) => {
-    expect(parse({ ...validRaw, botImagePath }).botImagePath).toBe(botImagePath);
+    expect(parse({ ...validRaw, botImagePath }).botImagePath).toBe(
+      botImagePath,
+    );
   });
 
   it.each([
