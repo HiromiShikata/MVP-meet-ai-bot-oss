@@ -39,7 +39,9 @@ export class PipeWireVoiceAudioDeviceRepository implements VoiceAudioDeviceRepos
     while (true) {
       const result = await this.runCommand('pw-link', ['--output', '--input']);
       if (result.exitCode !== 0) {
-        throw new Error(`pw-link failed: ${result.stderr}`);
+        throw new Error(
+          [`pw-link failed: ${result.stderr}`, ...creationFailures].join('\n'),
+        );
       }
       const availablePorts = new Set(
         result.stdout

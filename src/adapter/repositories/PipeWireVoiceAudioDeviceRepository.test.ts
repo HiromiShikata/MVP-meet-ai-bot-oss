@@ -129,7 +129,10 @@ describe('PipeWireVoiceAudioDeviceRepository', () => {
     );
     expect(
       calls
-        .filter(({ command }) => command === 'pw-link')
+        .filter(
+          ({ command, args }) =>
+            command === 'pw-link' && args[0] !== '--output',
+        )
         .map(({ args }) => args),
     ).toEqual([
       ['meet_speaker:monitor_FL', 'meet_speaker_source:input_FL'],
