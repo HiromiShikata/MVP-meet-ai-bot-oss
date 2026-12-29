@@ -44,7 +44,7 @@ describe('DevDependencyMinimumVersions', () => {
     },
     {
       packagePath: 'node_modules/typescript-eslint',
-      required: { major: 8, minor: 77, patch: 0 },
+      required: { major: 8, minor: 79, patch: 0 },
     },
     {
       packagePath: 'node_modules/ignore',
@@ -61,6 +61,10 @@ describe('DevDependencyMinimumVersions', () => {
     {
       packagePath: 'node_modules/prettier',
       required: { major: 3, minor: 10, patch: 3 },
+    },
+    {
+      packagePath: 'node_modules/ts-jest',
+      required: { major: 29, minor: 4, patch: 16 },
     },
   ])(
     'pins $packagePath in package-lock.json to at least the required version',
@@ -96,57 +100,43 @@ const readAllLockedVersions = (packageName: string): string[] => {
   return versions;
 };
 
-const isAtMostVersion = (
-  version: string,
-  maximum: { major: number; minor: number; patch: number },
-): boolean => {
-  const [major, minor, patch] = version.split('.').map(Number);
-  return (
-    major < maximum.major ||
-    (major === maximum.major && minor < maximum.minor) ||
-    (major === maximum.major &&
-      minor === maximum.minor &&
-      patch <= maximum.patch)
-  );
-};
-
-describe('TransitiveDependencyMaximumVersions', () => {
+describe('TransitiveDependencyMinimumVersions', () => {
   test.each([
     {
       packagePath: 'node_modules/path-scurry',
-      maximum: { major: 4, minor: 1, patch: 4 },
+      required: { major: 4, minor: 1, patch: 8 },
     },
     {
       packagePath: 'node_modules/ts-api-utils',
-      maximum: { major: 2, minor: 5, patch: 0 },
+      required: { major: 2, minor: 5, patch: 1 },
     },
     {
       packagePath: 'node_modules/glob',
-      maximum: { major: 15, minor: 0, patch: 9 },
+      required: { major: 15, minor: 0, patch: 20 },
     },
     {
       packagePath: 'node_modules/minimatch',
-      maximum: { major: 11, minor: 0, patch: 21 },
+      required: { major: 11, minor: 0, patch: 31 },
     },
     {
       packagePath: 'node_modules/@isaacs/nonrecursive-glob-match',
-      maximum: { major: 1, minor: 1, patch: 9 },
+      required: { major: 1, minor: 1, patch: 14 },
     },
   ])(
-    'pins $packagePath in package-lock.json to no newer than the 7-day release cutoff',
-    ({ packagePath, maximum }) => {
+    'pins every $packagePath entry in package-lock.json to at least the required version',
+    ({ packagePath, required }) => {
       const packageName = packagePath.replace(/^node_modules\//, '');
       const lockedVersions = readAllLockedVersions(packageName);
       expect({
         packagePath,
         lockedVersions,
-        allAtMostMaximumVersion: lockedVersions.every((lockedVersion) =>
-          isAtMostVersion(lockedVersion, maximum),
+        allAtLeastRequiredVersion: lockedVersions.every((lockedVersion) =>
+          isAtLeastVersion(lockedVersion, required),
         ),
       }).toEqual({
         packagePath,
         lockedVersions,
-        allAtMostMaximumVersion: true,
+        allAtLeastRequiredVersion: true,
       });
     },
   );
