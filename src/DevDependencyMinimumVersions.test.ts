@@ -36,7 +36,7 @@ describe('DevDependencyMinimumVersions', () => {
   test.each([
     {
       packagePath: 'node_modules/@typescript/native',
-      required: { major: 7, minor: 0, patch: 2 },
+      required: { major: 7, minor: 1, patch: 2 },
     },
     {
       packagePath: 'node_modules/typescript',
