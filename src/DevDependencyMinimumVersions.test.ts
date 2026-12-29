@@ -114,15 +114,23 @@ describe('TransitiveDependencyMaximumVersions', () => {
   test.each([
     {
       packagePath: 'node_modules/path-scurry',
-      maximum: { major: 4, minor: 1, patch: 5 },
+      maximum: { major: 4, minor: 1, patch: 4 },
     },
     {
       packagePath: 'node_modules/ts-api-utils',
       maximum: { major: 2, minor: 5, patch: 0 },
     },
     {
+      packagePath: 'node_modules/glob',
+      maximum: { major: 15, minor: 0, patch: 9 },
+    },
+    {
+      packagePath: 'node_modules/minimatch',
+      maximum: { major: 11, minor: 0, patch: 21 },
+    },
+    {
       packagePath: 'node_modules/@isaacs/nonrecursive-glob-match',
-      maximum: { major: 1, minor: 1, patch: 10 },
+      maximum: { major: 1, minor: 1, patch: 9 },
     },
   ])(
     'pins $packagePath in package-lock.json to no newer than the 7-day release cutoff',
