@@ -128,17 +128,20 @@ export const parseFacilitatorConfig = (
   }
   const record = raw as Record<string, unknown>;
   const botImagePath = record.botImagePath;
+  const botImageBasename =
+    typeof botImagePath === 'string'
+      ? botImagePath.slice(botImagePath.lastIndexOf('/') + 1)
+      : null;
+  const botImageExtension =
+    botImageBasename === null
+      ? null
+      : botImageBasename.slice(botImageBasename.lastIndexOf('.'));
   if (
     botImagePath !== undefined &&
     (typeof botImagePath !== 'string' ||
       !botImageFileRepository.exists(botImagePath) ||
-      !/\.(png|jpe?g)$/i.test(
-        botImagePath.slice(
-          botImagePath.lastIndexOf('/') + 1,
-          botImagePath.length,
-        ),
-      ) ||
-      botImagePath.slice(botImagePath.lastIndexOf('/') + 1).startsWith('.'))
+      !/\.(png|jpe?g)$/i.test(botImageExtension ?? '') ||
+      botImageBasename === botImageExtension)
   ) {
     throw new Error(
       'Facilitator config field "botImagePath" must be an existing PNG or JPEG file',

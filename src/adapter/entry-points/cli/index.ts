@@ -313,6 +313,8 @@ const main = async (): Promise<void> => {
   const voiceAudioDevices = runPlan.usesVirtualAudioDevices
     ? await new PipeWireVoiceAudioDeviceRepository(
         nodeCommandRunner,
+        new RealSleeper(),
+        () => Date.now(),
       ).ensureVirtualDevices()
     : undefined;
   const launchOptions: PlaywrightMeetSessionOptions = {

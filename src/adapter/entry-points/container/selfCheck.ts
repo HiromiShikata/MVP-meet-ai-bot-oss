@@ -2,10 +2,13 @@
 import { chromium } from 'playwright';
 import { nodeCommandRunner } from '../../repositories/NodeCommandRunner';
 import { PipeWireVoiceAudioDeviceRepository } from '../../repositories/PipeWireVoiceAudioDeviceRepository';
+import { RealSleeper } from '../../repositories/RealSleeper';
 
 const runSelfCheck = async (): Promise<void> => {
   const devices = await new PipeWireVoiceAudioDeviceRepository(
     nodeCommandRunner,
+    new RealSleeper(),
+    () => Date.now(),
   ).ensureVirtualDevices();
   const browser = await chromium.launch({ headless: false });
   try {
