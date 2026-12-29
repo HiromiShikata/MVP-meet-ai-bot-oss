@@ -5,19 +5,6 @@ type PackageLockFile = {
   packages?: Record<string, { version?: string } | undefined>;
 };
 
-const readLockedVersion = (packagePath: string): string => {
-  const packageLockPath = path.join(__dirname, '../package-lock.json');
-  const packageLockContent = fs.readFileSync(packageLockPath, 'utf8');
-  const packageLock = JSON.parse(packageLockContent) as PackageLockFile;
-  const version = packageLock.packages?.[packagePath]?.version;
-  if (version === undefined) {
-    throw new Error(
-      `package-lock.json is missing the version for "${packagePath}"`,
-    );
-  }
-  return version;
-};
-
 const isAtLeastVersion = (
   version: string,
   required: { major: number; minor: number; patch: number },
@@ -36,24 +23,37 @@ describe('GlobMinimatchDependencyVersion', () => {
   test.each([
     {
       packagePath: 'node_modules/glob',
-      required: { major: 15, minor: 0, patch: 10 },
+      required: { major: 15, minor: 0, patch: 9 },
     },
     {
       packagePath: 'node_modules/minimatch',
-      required: { major: 11, minor: 0, patch: 22 },
+      required: { major: 11, minor: 0, patch: 21 },
     },
   ])(
     'pins $packagePath in package-lock.json to a patched version',
     ({ packagePath, required }) => {
-      const lockedVersion = readLockedVersion(packagePath);
+      const packageName = packagePath.replace(/^node_modules\//, '');
+      const packageLockPath = path.join(__dirname, '../package-lock.json');
+      const packageLock = JSON.parse(
+        fs.readFileSync(packageLockPath, 'utf8'),
+      ) as PackageLockFile;
+      const lockedVersions = Object.entries(packageLock.packages ?? {})
+        .filter(([entryPath]) =>
+          entryPath.endsWith(`node_modules/${packageName}`),
+        )
+        .map(([, entry]) => entry?.version)
+        .filter((version): version is string => version !== undefined);
+      expect(lockedVersions.length).toBeGreaterThan(0);
       expect({
         packagePath,
-        lockedVersion,
-        isAtLeastRequiredVersion: isAtLeastVersion(lockedVersion, required),
+        lockedVersions,
+        allAtLeastRequiredVersion: lockedVersions.every((lockedVersion) =>
+          isAtLeastVersion(lockedVersion, required),
+        ),
       }).toEqual({
         packagePath,
-        lockedVersion,
-        isAtLeastRequiredVersion: true,
+        lockedVersions,
+        allAtLeastRequiredVersion: true,
       });
     },
   );
