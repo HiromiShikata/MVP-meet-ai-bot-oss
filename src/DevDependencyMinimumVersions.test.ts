@@ -79,6 +79,23 @@ describe('DevDependencyMinimumVersions', () => {
   );
 });
 
+const readAllLockedVersions = (packageName: string): string[] => {
+  const packageLockPath = path.join(__dirname, '../package-lock.json');
+  const packageLock = JSON.parse(
+    fs.readFileSync(packageLockPath, 'utf8'),
+  ) as PackageLockFile;
+  const versions = Object.entries(packageLock.packages ?? {})
+    .filter(([packagePath]) =>
+      packagePath.endsWith(`node_modules/${packageName}`),
+    )
+    .map(([, entry]) => entry?.version)
+    .filter((version): version is string => version !== undefined);
+  if (versions.length === 0) {
+    throw new Error(`package-lock.json has no entry for "${packageName}"`);
+  }
+  return versions;
+};
+
 const isAtMostVersion = (
   version: string,
   maximum: { major: number; minor: number; patch: number },
@@ -110,15 +127,18 @@ describe('TransitiveDependencyMaximumVersions', () => {
   ])(
     'pins $packagePath in package-lock.json to no newer than the 7-day release cutoff',
     ({ packagePath, maximum }) => {
-      const lockedVersion = readLockedVersion(packagePath);
+      const packageName = packagePath.replace(/^node_modules\//, '');
+      const lockedVersions = readAllLockedVersions(packageName);
       expect({
         packagePath,
-        lockedVersion,
-        isAtMostMaximumVersion: isAtMostVersion(lockedVersion, maximum),
+        lockedVersions,
+        allAtMostMaximumVersion: lockedVersions.every((lockedVersion) =>
+          isAtMostVersion(lockedVersion, maximum),
+        ),
       }).toEqual({
         packagePath,
-        lockedVersion,
-        isAtMostMaximumVersion: true,
+        lockedVersions,
+        allAtMostMaximumVersion: true,
       });
     },
   );
