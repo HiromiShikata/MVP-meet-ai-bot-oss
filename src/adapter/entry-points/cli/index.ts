@@ -45,6 +45,7 @@ import { toImageDataUrl } from '../../../domain/usecases/toImageDataUrl';
 import { FileConversationLogRepository } from '../../repositories/FileConversationLogRepository';
 import { FileVoiceSessionEventRepository } from '../../repositories/FileVoiceSessionEventRepository';
 import { ConversationRecordUseCase } from '../../../domain/usecases/ConversationRecordUseCase';
+import { NodeBotImageFileRepository } from '../../repositories/NodeBotImageFileRepository';
 
 const parseArguments = (
   argv: string[],
@@ -207,6 +208,7 @@ const main = async (): Promise<void> => {
       }
       facilitatorConfig = parseFacilitatorConfig(
         JSON.parse(readFileSync(facilitatorConfigPath, 'utf8')),
+        new NodeBotImageFileRepository(),
       );
     } catch (error) {
       process.stderr.write(

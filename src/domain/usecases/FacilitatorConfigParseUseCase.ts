@@ -1,6 +1,5 @@
 import { FacilitatorConfig } from '../entities/FacilitatorConfig';
-import { existsSync } from 'node:fs';
-import { extname } from 'node:path';
+import { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
 
@@ -120,7 +119,10 @@ const parseNameList = (
   });
 };
 
-export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
+export const parseFacilitatorConfig = (
+  raw: unknown,
+  botImageFileRepository: BotImageFileRepository,
+): FacilitatorConfig => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('Facilitator config must be a JSON object');
   }
@@ -129,8 +131,14 @@ export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
   if (
     botImagePath !== undefined &&
     (typeof botImagePath !== 'string' ||
-      !existsSync(botImagePath) ||
-      !/\.(png|jpe?g)$/i.test(extname(botImagePath)))
+      !botImageFileRepository.exists(botImagePath) ||
+      !/\.(png|jpe?g)$/i.test(
+        botImagePath.slice(
+          botImagePath.lastIndexOf('/') + 1,
+          botImagePath.length,
+        ),
+      ) ||
+      botImagePath.slice(botImagePath.lastIndexOf('/') + 1).startsWith('.'))
   ) {
     throw new Error(
       'Facilitator config field "botImagePath" must be an existing PNG or JPEG file',
