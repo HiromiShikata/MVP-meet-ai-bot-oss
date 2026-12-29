@@ -134,4 +134,13 @@ describe('parseFacilitatorConfig', () => {
     });
     expect(config.timeAnnouncementMinutesBeforeEnd).toEqual([10, 5, 2]);
   });
+
+  it.each([
+    ['a missing bot image', '/path/that/does/not/exist.png'],
+    ['an unsupported bot image extension', '/path/to/bot.gif'],
+  ])('rejects %s', (_label, botImagePath) => {
+    expect(() =>
+      parseFacilitatorConfig({ ...validRaw, botImagePath }),
+    ).toThrow();
+  });
 });

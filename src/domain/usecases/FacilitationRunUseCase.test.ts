@@ -13,7 +13,10 @@ const config: FacilitatorConfig = {
   meetingEndAtMs: 30 * 60000,
   greetingText: 'greeting',
   closingText: 'closing',
-  agenda: [{ title: 'a', handOffText: 'handoff-a' }],
+  agenda: [
+    { title: 'a', handOffText: 'handoff-a' },
+    { title: 'b', handOffText: 'handoff-b' },
+  ],
   timeAnnouncementMinutesBeforeEnd: [10, 5],
   botSpeakerName: 'Facilitator',
   internalSpeakerNames: ['Example Host'],
@@ -51,6 +54,16 @@ describe('FacilitationRunUseCase', () => {
     expect(spoken).toEqual(['お時間まで残り約10分です。']);
   });
 
+  it('speaks an agenda hand-off without adding the participant quiet-period wait', async () => {
+    const { useCase, spoken } = build();
+    useCase.onSpeechActivity(1000);
+    useCase.onUtterance('次の議題へ');
+
+    await useCase.tick(1001);
+
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
   it('speaks each due time announcement once, after the previous one is spoken', async () => {
     const { useCase, spoken } = build();
     useCase.onSpeechActivity(0);
@@ -65,12 +78,99 @@ describe('FacilitationRunUseCase', () => {
     expect(spoken).toHaveLength(2);
   });
 
+  it('waits for the customer to stop and for the playback grace period before speaking a queued notice', async () => {
+    let releasePlayback!: () => void;
+    const spoken: string[] = [];
+    const playbackFinished = new Promise<void>((resolve) => {
+      releasePlayback = resolve;
+    });
+    const useCase = new FacilitationRunUseCase({
+      config: {
+        ...config,
+        meetingEndAtMs: 1000,
+        closingText: '本日はありがとうございました。これで終了いたします。',
+      },
+      speak: async (text) => {
+        spoken.push(text);
+        await playbackFinished;
+      },
+      log: () => undefined,
+    });
+
+    useCase.onUtterance('次の議題へ');
+    const firstSpeech = useCase.tick(FACILITATION_QUIET_MS);
+    useCase.onSpeechActivity(6000);
+    await useCase.tick(6000);
+    releasePlayback();
+    await firstSpeech;
+
+    await useCase.tick(7499);
+    expect(spoken).toEqual(['handoff-b']);
+    await useCase.tick(7500);
+
+    expect(spoken).toEqual([
+      'handoff-b',
+      '本日はありがとうございました。これで終了いたします。',
+    ]);
+  });
+
+  it('speaks a hand-off requested after the planned end before the closing', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...config, meetingEndAtMs: 1000 },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+
+    useCase.onSpeechStarted();
+    await useCase.tick(1000);
+    useCase.onUtterance('次の議題へ');
+    useCase.onSpeechEnded(2000);
+
+    await useCase.tick(3500);
+    await useCase.tick(3501);
+
+    expect(spoken).toEqual(['handoff-b', 'closing']);
+  });
+
   it('hands off the agenda item once per request and then nothing when the agenda is finished', () => {
     const { useCase } = build();
     useCase.onUtterance('次の議題へ');
     useCase.onUtterance('次へ');
     expect(isAgendaHandOffRequest('次へ')).toBe(true);
     expect(isAgendaHandOffRequest('今日は暑いです')).toBe(false);
+  });
+
+  it('starts on item 1, announces item 2 on the first handoff, and announces no more after the last item', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: {
+        ...config,
+        agenda: [
+          { title: 'item 1', handOffText: '次の議題はitem 2です。' },
+          { title: 'item 2', handOffText: '次の議題はありません。' },
+        ],
+      },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+
+    useCase.onUtterance('次の議題に進みましょう');
+    await useCase.tick(FACILITATION_QUIET_MS);
+    useCase.onUtterance('次の議題に進みましょう');
+    await useCase.tick(FACILITATION_QUIET_MS * 2);
+    useCase.onUtterance('次の議題に進みましょう');
+    await useCase.tick(FACILITATION_QUIET_MS * 3);
+
+    expect(spoken).toEqual([
+      '次の議題はありません。',
+      '議題は以上です。',
+      '議題は以上です。',
+    ]);
   });
 
   it('speaks nothing after stop', async () => {

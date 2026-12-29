@@ -8,9 +8,16 @@ export class FileVoiceConsentRecordRepository implements VoiceConsentRecordRepos
 
   append = async (record: VoiceConsentRecord): Promise<void> => {
     await mkdir(dirname(this.filePath), { recursive: true });
-    await appendFile(this.filePath, `${JSON.stringify(record)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    const state = Object.fromEntries(
+      Object.entries(record.state).filter(([key]) => key !== 'utterance'),
+    );
+    await appendFile(
+      this.filePath,
+      `${JSON.stringify({ ...record, state })}\n`,
+      {
+        encoding: 'utf8',
+        mode: 0o600,
+      },
+    );
   };
 }

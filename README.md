@@ -132,15 +132,15 @@ Example registry (`meet-accounts.json`, all values are placeholders):
 ]
 ```
 
-| Field | Required | Meaning |
-| --- | --- | --- |
-| `key` | yes | Value passed to `--account`; keys must be unique |
-| `email` | yes | Login email used when no other source supplies one |
-| `profileDir` | yes | Chrome user-data directory of the persistent profile |
-| `profileDirectoryName` | no | Chrome `--profile-directory` inside `profileDir` |
-| `requireExistingDeviceDefault` | no (default `false`) | Per-account default of the join rule below |
-| `credentialDir` | no (default none) | Directory holding the optional credential files described below |
-| `voiceConsentEnabled` | no (default `false`) | Allows `--voice-consent-mode` for this account |
+| Field                          | Required             | Meaning                                                         |
+| ------------------------------ | -------------------- | --------------------------------------------------------------- |
+| `key`                          | yes                  | Value passed to `--account`; keys must be unique                |
+| `email`                        | yes                  | Login email used when no other source supplies one              |
+| `profileDir`                   | yes                  | Chrome user-data directory of the persistent profile            |
+| `profileDirectoryName`         | no                   | Chrome `--profile-directory` inside `profileDir`                |
+| `requireExistingDeviceDefault` | no (default `false`) | Per-account default of the join rule below                      |
+| `credentialDir`                | no (default none)    | Directory holding the optional credential files described below |
+| `voiceConsentEnabled`          | no (default `false`) | Allows `--voice-consent-mode` for this account                  |
 
 The registry holds no secrets. Set `requireExistingDeviceDefault` to `true` for
 accounts whose meetings must never be joined by a lone join.
@@ -194,7 +194,9 @@ per-account default.
 `--record` records the meeting screen and the audio of all participants to
 `<out-dir>/meet-recording.mp4`. Recording captures the virtual display (Xvfb) and
 the PulseAudio/PipeWire sink with ffmpeg. Captions are also written to `<out-dir>/transcript.txt`; events are excluded from that
-file. Meeting audio is captured from what Meet plays in its tab, so the host
+file. In voice-consent mode `transcript.txt` instead holds one `[time] name: text`
+line per utterance of the conversation log, with the time from the start of the
+recording when there is one. Meeting audio is captured from what Meet plays in its tab, so the host
 must have an audio output device (for example a PulseAudio/PipeWire sink); on a
 host without one, `pactl load-module module-null-sink sink_name=meetbot`
 provides it, otherwise the recording's audio track is silent.
@@ -254,8 +256,10 @@ such a flag is read as that flag's value. Alternatively pass the URL with `--url
 
 - Node.js >= 18.
 - `npm ci` then `npx playwright install chromium`.
-- For `--record`: `ffmpeg` (with x11grab, pulse and libx264), `Xvfb`, and
-  `pactl` with a running PulseAudio (or PipeWire's PulseAudio server).
+- For `--record`: `ffmpeg` with x11grab, pulse and libx264 support, `Xvfb`, and
+  a running PulseAudio-compatible server (PulseAudio or PipeWire's
+  `pipewire-pulse`). Voice-consent mode creates the `meet_mic` and
+  `meet_speaker` virtual devices through PipeWire.
 - On a headless server, real joins run inside a virtual display (Xvfb) with
   `--headful` / `MEET_HEADFUL=1`, which Google sign-in requires to pass bot
   detection.
@@ -293,33 +297,33 @@ tail -f meet-stream.txt     # [2026-07-17T07:00:00.000Z] Alice: hello everyone
 
 ## Options
 
-| CLI flag | Env var | Default | Meaning |
-| --- | --- | --- | --- |
-| `<url>` / `--url` | `MEET_URL` | (required) | Google Meet URL |
-| `--account` | `MEET_ACCOUNT` | (required) | A `key` from the registry in `MEET_ACCOUNTS_FILE` |
-| `--require-existing-device` | `MEET_REQUIRE_EXISTING_DEVICE` | per-account default | `true`/`false` join rule |
-| `--jsonl` | `MEET_JSONL` | `meet-stream.jsonl` | JSONL output path |
-| `--txt` | `MEET_TXT` | `meet-stream.txt` | Text output path |
-| `--out-dir` | `MEET_OUT_DIR` | cwd | Base dir for outputs |
-| `--screenshot-dir` | `MEET_SCREENSHOT_DIR` | `./screenshots` | Screenshot dir |
-| `--admission-timeout-ms` | `MEET_ADMISSION_TIMEOUT_MS` | `120000` | Wait for host admit |
-| `--max-duration-ms` | `MEET_MAX_DURATION_MS` | `0` (until stopped) | Auto-stop after N ms |
-| `--headful` | `MEET_HEADFUL` | off | Show the window (Xvfb only) |
-| `--pre-join-only` | `MEET_PRE_JOIN_ONLY` | off | Stop at pre-join screen |
-| `--record` | `MEET_RECORD` | off | Record screen and audio to `<out-dir>/meet-recording.mp4` |
-| `--chat-message-file` | `MEET_CHAT_MESSAGE_FILE` | none | Read the one fixed notice to post once after admission; requires `--record` |
-| `--record-alone-stop-minutes` | `MEET_RECORD_ALONE_STOP_MINUTES` | `10` | Stop recording after the other participants were gone this many minutes (positive integer) |
-| `--record-hard-stop-at` | `MEET_RECORD_HARD_STOP_AT` | none | Stop recording at this ISO 8601 timestamp (explicit offset or `Z`) |
-| `--voice-consent-mode` | (none) | off | Join the account (it must set `voiceConsentEnabled`) with virtual PipeWire devices, without a chat notice or re-join |
-| `--voice-cost-limit-usd` | (none) | none | Positive USD limit required when voice-consent mode is enabled |
-| `--facilitator-config` | (none) | none | JSON file with the facilitator name, company, meeting start and end (ISO 8601 UTC), agenda hand-offs, optional time announcements, `botSpeakerName` (the bot's Meet caption name), `internalSpeakerNames` (internal speaker names), and `externalSpeakerNames` (external participant names; may be empty, which means recording never starts); required by voice-consent mode |
-| `--transcribe` | (none) | accepted | No effect; voice-consent mode waits for approval before transcription |
-| (env only) | `MEET_ACCOUNTS_FILE` | none | Path of the JSON account registry (see Accounts) |
-| (env only) | `MEET_GOOGLE_EMAIL` | account default | Override login email |
-| (env only) | `MEET_GOOGLE_PASSWORD` | resolver fallback | Override fresh-login password |
-| (env only) | `MEET_GOOGLE_TOTP_SECRET` | resolver fallback | Override base32 TOTP for 2FA |
-| (env only) | `MEET_REJOIN_BACKOFF_MS` | `3000` | Backoff between rejoin attempts |
-| (env only) | `MEET_EXISTING_DEVICE_POLL_MS` | `20000` | Re-check interval while waiting for the 2nd-device condition |
+| CLI flag                      | Env var                          | Default             | Meaning                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------- | -------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<url>` / `--url`             | `MEET_URL`                       | (required)          | Google Meet URL                                                                                                                                                                                                                                                                                                                                                               |
+| `--account`                   | `MEET_ACCOUNT`                   | (required)          | A `key` from the registry in `MEET_ACCOUNTS_FILE`                                                                                                                                                                                                                                                                                                                             |
+| `--require-existing-device`   | `MEET_REQUIRE_EXISTING_DEVICE`   | per-account default | `true`/`false` join rule                                                                                                                                                                                                                                                                                                                                                      |
+| `--jsonl`                     | `MEET_JSONL`                     | `meet-stream.jsonl` | JSONL output path                                                                                                                                                                                                                                                                                                                                                             |
+| `--txt`                       | `MEET_TXT`                       | `meet-stream.txt`   | Text output path                                                                                                                                                                                                                                                                                                                                                              |
+| `--out-dir`                   | `MEET_OUT_DIR`                   | cwd                 | Base dir for outputs                                                                                                                                                                                                                                                                                                                                                          |
+| `--screenshot-dir`            | `MEET_SCREENSHOT_DIR`            | `./screenshots`     | Screenshot dir                                                                                                                                                                                                                                                                                                                                                                |
+| `--admission-timeout-ms`      | `MEET_ADMISSION_TIMEOUT_MS`      | `120000`            | Wait for host admit                                                                                                                                                                                                                                                                                                                                                           |
+| `--max-duration-ms`           | `MEET_MAX_DURATION_MS`           | `0` (until stopped) | Auto-stop after N ms                                                                                                                                                                                                                                                                                                                                                          |
+| `--headful`                   | `MEET_HEADFUL`                   | off                 | Show the window (Xvfb only)                                                                                                                                                                                                                                                                                                                                                   |
+| `--pre-join-only`             | `MEET_PRE_JOIN_ONLY`             | off                 | Stop at pre-join screen                                                                                                                                                                                                                                                                                                                                                       |
+| `--record`                    | `MEET_RECORD`                    | off                 | Record screen and audio to `<out-dir>/meet-recording.mp4`                                                                                                                                                                                                                                                                                                                     |
+| `--chat-message-file`         | `MEET_CHAT_MESSAGE_FILE`         | none                | Read the one fixed notice to post once after admission; requires `--record`                                                                                                                                                                                                                                                                                                   |
+| `--record-alone-stop-minutes` | `MEET_RECORD_ALONE_STOP_MINUTES` | `10`                | Stop recording after the other participants were gone this many minutes (positive integer)                                                                                                                                                                                                                                                                                    |
+| `--record-hard-stop-at`       | `MEET_RECORD_HARD_STOP_AT`       | none                | Stop recording at this ISO 8601 timestamp (explicit offset or `Z`)                                                                                                                                                                                                                                                                                                            |
+| `--voice-consent-mode`        | (none)                           | off                 | Join the account (it must set `voiceConsentEnabled`) with virtual PipeWire devices, without a chat notice or re-join                                                                                                                                                                                                                                                          |
+| `--voice-cost-limit-usd`      | (none)                           | none                | Positive USD limit required when voice-consent mode is enabled                                                                                                                                                                                                                                                                                                                |
+| `--facilitator-config`        | (none)                           | none                | JSON file with the facilitator name, company, meeting start and end (ISO 8601 UTC), agenda hand-offs, optional time announcements, `botSpeakerName` (the bot's Meet caption name), `internalSpeakerNames` (internal speaker names), and `externalSpeakerNames` (external participant names; may be empty, which means recording never starts); required by voice-consent mode |
+| `--transcribe`                | (none)                           | accepted            | No effect; voice-consent mode waits for approval before transcription                                                                                                                                                                                                                                                                                                         |
+| (env only)                    | `MEET_ACCOUNTS_FILE`             | none                | Path of the JSON account registry (see Accounts)                                                                                                                                                                                                                                                                                                                              |
+| (env only)                    | `MEET_GOOGLE_EMAIL`              | account default     | Override login email                                                                                                                                                                                                                                                                                                                                                          |
+| (env only)                    | `MEET_GOOGLE_PASSWORD`           | resolver fallback   | Override fresh-login password                                                                                                                                                                                                                                                                                                                                                 |
+| (env only)                    | `MEET_GOOGLE_TOTP_SECRET`        | resolver fallback   | Override base32 TOTP for 2FA                                                                                                                                                                                                                                                                                                                                                  |
+| (env only)                    | `MEET_REJOIN_BACKOFF_MS`         | `3000`              | Backoff between rejoin attempts                                                                                                                                                                                                                                                                                                                                               |
+| (env only)                    | `MEET_EXISTING_DEVICE_POLL_MS`   | `20000`             | Re-check interval while waiting for the 2nd-device condition                                                                                                                                                                                                                                                                                                                  |
 
 Voice-consent mode is off by default. It requires an account whose registry entry sets
 `voiceConsentEnabled: true`. When enabled, the bot joins that account with
@@ -373,7 +377,13 @@ docker run --rm --platform linux/amd64 --shm-size=1g meet-ai-bot:local self-chec
 docker run --rm --platform linux/amd64 --shm-size=1g -v "$PWD/out:/out" -w /out meet-ai-bot:local <Meet URL> --account example-a --record
 ```
 
-The entrypoint (`docker/entrypoint.sh`) starts the D-Bus session bus, PipeWire, pipewire-pulse, WirePlumber and Xvfb on display `:99`, waits until the audio graph answers, then runs `self-check` or the CLI with the container arguments. Pass `--shm-size=1g` so Chromium has enough shared memory.
+The entrypoint (`docker/entrypoint.sh`) starts the D-Bus session bus, PipeWire,
+pipewire-pulse, WirePlumber and Xvfb on display `:99`, waits until the audio
+graph answers, then runs `self-check` or the CLI with the container arguments.
+The image includes Debian bookworm's ffmpeg package, which provides the pulse
+input used by the recorders. Voice-consent mode creates the `meet_mic` and
+`meet_speaker` virtual devices before launching the browser. Pass
+`--shm-size=1g` so Chromium has enough shared memory.
 
 The smoke test that builds the image and runs both checks is `scripts/container-smoke-test.sh`.
 

@@ -1,3 +1,4 @@
+import { VoiceSpeech } from '../../entities/VoiceSpeech';
 import { VoiceConsentReply } from '../../entities/VoiceConsentReply';
 
 export type VoiceConsentReplyEvent = {
@@ -12,13 +13,17 @@ export type VoiceUtterance = {
 };
 
 export interface VoiceAssistantSessionRepository {
-  open: (input: { instructions: string }) => Promise<void>;
+  open: (input: {
+    instructions: string;
+    speechEagerness?: 'high';
+  }) => Promise<void>;
   speak: (text: string) => Promise<void>;
   waitForConsentReply: (
     timeoutMs: number,
   ) => Promise<VoiceConsentReplyEvent | null>;
   listenForUtterances: (handler: (event: VoiceUtterance) => void) => void;
   listenForSpeechActivity: (handler: () => void) => void;
+  listenForSpeech?: (handler: (speech: VoiceSpeech) => void) => void;
   billedSeconds: () => number;
   close: () => Promise<void>;
 }

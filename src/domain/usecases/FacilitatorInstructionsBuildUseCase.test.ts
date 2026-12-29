@@ -36,4 +36,42 @@ describe('buildFacilitatorInstructions', () => {
   it('never embeds a name when no configuration is given', () => {
     expect(buildFacilitatorInstructions(null)).not.toContain('テスト株式会社');
   });
+
+  it('includes the configured meeting times, complete agenda, and current first item', () => {
+    const configured = {
+      ...config,
+      meetingStartAtMs: Date.UTC(2026, 11, 28, 19, 0),
+      meetingEndAtMs: Date.UTC(2026, 11, 28, 20, 0),
+      agenda: [
+        { title: '新サービスのお見積もり', handOffText: '次は見積もりです。' },
+        { title: '来月の定例日程', handOffText: '次は定例日程です。' },
+      ],
+    };
+
+    const instructions = buildFacilitatorInstructions(configured);
+
+    expect(instructions).toContain('新サービスのお見積もり');
+    expect(instructions).toContain('来月の定例日程');
+    expect(instructions).toContain('現在の議題');
+    expect(instructions).toContain('新サービスのお見積もり');
+    expect(instructions).toContain('設定にないこと');
+    expect(instructions).toContain(
+      '申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。',
+    );
+    expect(instructions).toContain('質問が言い終わるまで');
+    expect(instructions).toContain('相づちを言わない');
+  });
+
+  it('gives the voice API Japan-time hours and minutes without seconds', () => {
+    const instructions = buildFacilitatorInstructions({
+      ...config,
+      meetingStartAtMs: Date.UTC(2026, 11, 28, 19, 0),
+      meetingEndAtMs: Date.UTC(2026, 11, 28, 21, 15, 28),
+    });
+
+    expect(instructions).toContain('4時0分');
+    expect(instructions).toContain('6時15分');
+    expect(instructions).not.toContain('19:00:00');
+    expect(instructions).not.toContain('21:15:28');
+  });
 });

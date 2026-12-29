@@ -15,6 +15,7 @@ export interface MeetSessionRepository {
   gotoPreJoin: (meetUrl: string) => Promise<void>;
   disableMicAndCamera: () => Promise<void>;
   disableCamera: () => Promise<void>;
+  applyRecordingLayout?: () => Promise<void>;
   detectJoinControls: () => Promise<MeetControlsState>;
   joinViaExistingDevice: () => Promise<void>;
   joinViaLone: () => Promise<void>;

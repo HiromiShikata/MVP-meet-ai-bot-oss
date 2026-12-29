@@ -38,7 +38,7 @@ describe('FileVoiceConsentRecordRepository', () => {
         }),
         JSON.stringify({
           question: 'recording-and-transcription',
-          state: { phase: 'granted', decidedAtMs: 20, utterance: 'はい' },
+          state: { phase: 'granted', decidedAtMs: 20 },
           recordedAtMs: 20,
           participant: null,
           speakerName: null,

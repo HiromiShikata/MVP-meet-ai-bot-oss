@@ -26,11 +26,49 @@ export const computeBilledSeconds = (input: {
   );
 };
 
+export const INPUT_SPEECH_RMS_THRESHOLD = 0.01;
+export const INPUT_SPEECH_STOP_SILENCE_MS = 400;
+
+export const decideInputSpeechState = (input: {
+  speaking: boolean;
+  lastVoiceAtMs: number;
+  rms: number;
+  nowMs: number;
+}): {
+  speaking: boolean;
+  lastVoiceAtMs: number;
+  transition: 'started' | 'stopped' | null;
+} => {
+  if (input.rms > INPUT_SPEECH_RMS_THRESHOLD)
+    return {
+      speaking: true,
+      lastVoiceAtMs: input.nowMs,
+      transition: input.speaking ? null : 'started',
+    };
+  if (
+    input.speaking &&
+    input.nowMs - input.lastVoiceAtMs >= INPUT_SPEECH_STOP_SILENCE_MS
+  )
+    return {
+      speaking: false,
+      lastVoiceAtMs: input.lastVoiceAtMs,
+      transition: 'stopped',
+    };
+  return {
+    speaking: input.speaking,
+    lastVoiceAtMs: input.lastVoiceAtMs,
+    transition: null,
+  };
+};
+
 type LiveWindow = Window &
   typeof globalThis & {
     applyAnswer: (answer: string) => Promise<void>;
     sendLiveEvent: (message: string) => void;
     receiveLiveEvent: (event: object) => Promise<void>;
+    stopInputSpeechPolling: () => void;
+    stopOutputSpeechPolling: () => void;
+    stopInboundAudioStatisticsPolling: () => void;
   };
 
 export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
@@ -40,7 +78,7 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
   private handlers: Array<(event: Record<string, unknown>) => void> = [];
   private connectedAtMs: number | null = null;
   private reportedSeconds: number | null = null;
-  private frozenSeconds: number | null = null;
+  private billedBeforeConnectionSeconds = 0;
 
   constructor(
     readonly options: {
@@ -80,7 +118,12 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
       },
     );
     const offer = await page.evaluate(
-      async ({ inputSourceName, outputSinkName }) => {
+      async ({
+        inputSourceName,
+        outputSinkName,
+        inputSpeechRmsThreshold,
+        inputSpeechStopSilenceMs,
+      }) => {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const input = devices.find(
           (device) =>
@@ -103,16 +146,151 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
             autoGainControl: false,
           },
         });
+        const inputSpeechContext = new AudioContext();
+        const workletSource = URL.createObjectURL(
+          new Blob(
+            [
+              `class InputLevelProcessor extends AudioWorkletProcessor {
+                process(inputs) {
+                  const samples = inputs[0]?.[0] ?? [];
+                  let sumSquares = 0;
+                  for (const sample of samples) sumSquares += sample * sample;
+                  this.port.postMessage({ rms: samples.length === 0 ? 0 : Math.sqrt(sumSquares / samples.length), atMs: currentTime * 1000 });
+                  return true;
+                }
+              }
+              registerProcessor('input-level-processor', InputLevelProcessor);`,
+            ],
+            { type: 'application/javascript' },
+          ),
+        );
+        await inputSpeechContext.audioWorklet.addModule(workletSource);
+        URL.revokeObjectURL(workletSource);
+        const inputSpeechNode = new AudioWorkletNode(
+          inputSpeechContext,
+          'input-level-processor',
+        );
+        inputSpeechContext
+          .createMediaStreamSource(stream)
+          .connect(inputSpeechNode);
+        const outputSpeechContext = new AudioContext();
+        const outputSpeechAnalyser = outputSpeechContext.createAnalyser();
+        outputSpeechAnalyser.fftSize = 2048;
+        const outputSilenceGain = outputSpeechContext.createGain();
+        outputSilenceGain.gain.value = 0;
+        outputSpeechAnalyser
+          .connect(outputSilenceGain)
+          .connect(outputSpeechContext.destination);
+        let outputSpeechSource: MediaStreamAudioSourceNode | null = null;
+        let outputSpeechSpeaking = false;
+        let outputSpeechLastVoiceAtMs = 0;
+        let outputSpeechPolling = true;
+        let inboundAudioStatisticsPolling = false;
+        let inboundAudioStatisticsTimer: ReturnType<typeof setInterval> | null =
+          null;
+        const outputSamples = new Float32Array(outputSpeechAnalyser.fftSize);
+        const pollOutputSpeech = () => {
+          if (!outputSpeechPolling || outputSpeechSource === null) return;
+          outputSpeechAnalyser.getFloatTimeDomainData(outputSamples);
+          let sumSquares = 0;
+          for (const sample of outputSamples) sumSquares += sample * sample;
+          const nowMs = performance.now();
+          const state = decideInputSpeechState({
+            speaking: outputSpeechSpeaking,
+            lastVoiceAtMs: outputSpeechLastVoiceAtMs,
+            rms: Math.sqrt(sumSquares / outputSamples.length),
+            nowMs,
+          });
+          outputSpeechSpeaking = state.speaking;
+          outputSpeechLastVoiceAtMs = state.lastVoiceAtMs;
+          if (state.transition !== null)
+            void (window as LiveWindow).receiveLiveEvent({
+              type: `local.output_speech.${state.transition}`,
+            });
+          requestAnimationFrame(pollOutputSpeech);
+        };
+        let inputSpeechSpeaking = false;
+        let inputSpeechLastVoiceAtMs = 0;
+        const decideInputSpeechState = (input: {
+          speaking: boolean;
+          lastVoiceAtMs: number;
+          rms: number;
+          nowMs: number;
+        }): {
+          speaking: boolean;
+          lastVoiceAtMs: number;
+          transition: 'started' | 'stopped' | null;
+        } => {
+          if (input.rms > inputSpeechRmsThreshold)
+            return {
+              speaking: true,
+              lastVoiceAtMs: input.nowMs,
+              transition: input.speaking ? null : 'started',
+            };
+          if (
+            input.speaking &&
+            input.nowMs - input.lastVoiceAtMs >= inputSpeechStopSilenceMs
+          )
+            return {
+              speaking: false,
+              lastVoiceAtMs: input.lastVoiceAtMs,
+              transition: 'stopped',
+            };
+          return {
+            speaking: input.speaking,
+            lastVoiceAtMs: input.lastVoiceAtMs,
+            transition: null,
+          };
+        };
+        inputSpeechNode.port.onmessage = ({
+          data,
+        }: MessageEvent<{ rms: number; atMs: number }>) => {
+          const state = decideInputSpeechState({
+            speaking: inputSpeechSpeaking,
+            lastVoiceAtMs: inputSpeechLastVoiceAtMs,
+            rms: data.rms,
+            nowMs: data.atMs,
+          });
+          inputSpeechSpeaking = state.speaking;
+          inputSpeechLastVoiceAtMs = state.lastVoiceAtMs;
+          if (state.transition !== null)
+            void (window as LiveWindow).receiveLiveEvent({
+              type: `local.input_speech.${state.transition}`,
+            });
+        };
         const peer = new RTCPeerConnection();
         for (const track of stream.getAudioTracks())
           peer.addTrack(track, stream);
         peer.ontrack = ({ track }) => {
-          audio.srcObject = new MediaStream([track]);
+          const outputStream = new MediaStream([track]);
+          outputSpeechSource =
+            outputSpeechContext.createMediaStreamSource(outputStream);
+          outputSpeechSource.connect(outputSpeechAnalyser);
+          void outputSpeechContext.resume();
+          audio.srcObject = outputStream;
           void audio.play();
+          requestAnimationFrame(pollOutputSpeech);
         };
         const channel = peer.createDataChannel('oai-events');
         const queue: string[] = [];
         const bridge = window as LiveWindow;
+        bridge.stopInputSpeechPolling = () => {
+          inputSpeechNode.disconnect();
+          void inputSpeechContext.close();
+        };
+        bridge.stopOutputSpeechPolling = () => {
+          outputSpeechPolling = false;
+          outputSpeechSource?.disconnect();
+          outputSpeechSource = null;
+          void outputSpeechContext.close();
+        };
+        bridge.stopInboundAudioStatisticsPolling = () => {
+          inboundAudioStatisticsPolling = false;
+          if (inboundAudioStatisticsTimer !== null) {
+            clearInterval(inboundAudioStatisticsTimer);
+            inboundAudioStatisticsTimer = null;
+          }
+        };
         bridge.applyAnswer = (answer) =>
           peer.setRemoteDescription({ type: 'answer', sdp: answer });
         bridge.sendLiveEvent = (message) => {
@@ -121,6 +299,39 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
         };
         channel.onopen = () => {
           for (const message of queue.splice(0)) channel.send(message);
+          if (inboundAudioStatisticsTimer !== null) return;
+          inboundAudioStatisticsPolling = true;
+          inboundAudioStatisticsTimer = setInterval(() => {
+            void peer
+              .getStats()
+              .then((report) => {
+                if (!inboundAudioStatisticsPolling) return;
+                for (const statistic of report.values()) {
+                  if (
+                    statistic.type !== 'inbound-rtp' ||
+                    statistic.kind !== 'audio'
+                  )
+                    continue;
+                  void bridge.receiveLiveEvent({
+                    type: 'local.inbound_audio.statistics',
+                    jitterBufferDelay: statistic.jitterBufferDelay,
+                    jitterBufferEmittedCount:
+                      statistic.jitterBufferEmittedCount,
+                    jitterBufferTargetDelay: statistic.jitterBufferTargetDelay,
+                    totalSamplesReceived: statistic.totalSamplesReceived,
+                    concealedSamples: statistic.concealedSamples,
+                    packetsLost: statistic.packetsLost,
+                    audioLevel: statistic.audioLevel,
+                  });
+                  break;
+                }
+              })
+              .catch((error: unknown) =>
+                console.error(
+                  `Inbound audio statistics failed: ${String(error)}`,
+                ),
+              );
+          }, 1000);
         };
         channel.onmessage = ({ data }) => {
           let event: unknown;
@@ -153,6 +364,8 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
       {
         inputSourceName: this.options.inputSourceName,
         outputSinkName: this.options.outputSinkName,
+        inputSpeechRmsThreshold: INPUT_SPEECH_RMS_THRESHOLD,
+        inputSpeechStopSilenceMs: INPUT_SPEECH_STOP_SILENCE_MS,
       },
     );
     this.page = page;
@@ -190,15 +403,33 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
   };
 
   billedSeconds = (): number =>
-    this.frozenSeconds ??
-    computeBilledSeconds({
-      connectedAtMs: this.connectedAtMs,
-      nowMs: this.options.now(),
-      reportedSeconds: this.reportedSeconds,
-    });
+    this.billedBeforeConnectionSeconds +
+    (this.connectedAtMs === null
+      ? 0
+      : computeBilledSeconds({
+          connectedAtMs: this.connectedAtMs,
+          nowMs: this.options.now(),
+          reportedSeconds: this.reportedSeconds,
+        }));
 
   close = async (): Promise<void> => {
-    if (this.frozenSeconds === null) this.frozenSeconds = this.billedSeconds();
+    if (this.connectedAtMs !== null) {
+      this.billedBeforeConnectionSeconds = this.billedSeconds();
+      this.connectedAtMs = null;
+    }
+
+    this.reportedSeconds = null;
+
+    if (this.page)
+      await this.page
+        .evaluate(() => {
+          (window as LiveWindow).stopInputSpeechPolling();
+          (window as LiveWindow).stopOutputSpeechPolling();
+          (window as LiveWindow).stopInboundAudioStatisticsPolling();
+        })
+        .catch((error) =>
+          console.error(`Input speech polling stop failed: ${String(error)}`),
+        );
 
     if (this.browser) await this.browser.close();
     this.browser = null;

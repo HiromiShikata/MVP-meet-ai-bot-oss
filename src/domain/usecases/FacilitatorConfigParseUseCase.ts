@@ -1,4 +1,6 @@
 import { FacilitatorConfig } from '../entities/FacilitatorConfig';
+import { existsSync } from 'node:fs';
+import { extname } from 'node:path';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
 
@@ -123,6 +125,17 @@ export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
     throw new Error('Facilitator config must be a JSON object');
   }
   const record = raw as Record<string, unknown>;
+  const botImagePath = record.botImagePath;
+  if (
+    botImagePath !== undefined &&
+    (typeof botImagePath !== 'string' ||
+      !existsSync(botImagePath) ||
+      !/\.(png|jpe?g)$/i.test(extname(botImagePath)))
+  ) {
+    throw new Error(
+      'Facilitator config field "botImagePath" must be an existing PNG or JPEG file',
+    );
+  }
   const meetingStartAtMs = parseIsoTimeMs(record, 'meetingStartAt');
   const meetingEndAtMs = parseIsoTimeMs(record, 'meetingEndAt');
   if (meetingEndAtMs <= meetingStartAtMs) {
@@ -153,5 +166,8 @@ export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
       record,
       'externalSpeakerNames',
     ),
+    ...(botImagePath === undefined
+      ? {}
+      : { botImagePath: botImagePath as string }),
   };
 };

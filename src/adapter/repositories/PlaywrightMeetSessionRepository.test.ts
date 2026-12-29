@@ -24,10 +24,14 @@ type FakePageState = {
   emailFillFailed?: boolean;
   postEmailFailureUrlReads?: number;
   captionRows?: { speaker: string | null; text: string }[];
+  participantNames?: string[];
+  activeSpeakerNames?: string[];
+  participantEvaluationCalls?: number;
   captionEvaluationError?: Error;
   captionEvaluationErrors?: Array<Error | null>;
   captionEvaluationCalls?: number;
   captionSettingsVisible?: boolean;
+  captionRegionVisible?: boolean;
   captionSelected?: boolean;
   captionOptionClickedAt?: number;
   captionSelectionCheckedAt?: number;
@@ -37,6 +41,21 @@ type FakePageState = {
   voiceTurnOnMicrophoneLabel?: string;
   voiceClicks?: string[];
   joinButtonLabels?: readonly string[];
+  waitForTimeoutCalls?: number[];
+  participantDom?: ParticipantDom;
+};
+
+type ParticipantDomNode = {
+  getAttribute: (name: string) => string | null;
+  querySelector: (selector: string) => ParticipantDomNode | null;
+  querySelectorAll: (selector: string) => ParticipantDomNode[];
+  attributes: Array<{ name: string; value: string }>;
+  className: string;
+  textContent: string;
+};
+
+type ParticipantDom = {
+  querySelectorAll: (selector: string) => ParticipantDomNode[];
 };
 
 class FakeLocator {
@@ -106,10 +125,30 @@ class FakeLocator {
 
   evaluateAll = async <Result>(
     callback: (elements: Array<{ innerText: string }>) => Result,
-  ): Promise<Result> =>
-    callback(
-      (this.state.joinButtonLabels ?? []).map((innerText) => ({ innerText })),
-    );
+  ): Promise<Result> => {
+    if (this.state.participantDom !== undefined) {
+      return callback(
+        this.state.participantDom.querySelectorAll(
+          this.selector,
+        ) as unknown as Array<{
+          innerText: string;
+        }>,
+      );
+    }
+    let names = this.state.joinButtonLabels ?? [];
+    if (
+      this.state.participantNames !== undefined &&
+      !this.selector.includes('join-button')
+    ) {
+      const callNumber = this.state.participantEvaluationCalls ?? 0;
+      this.state.participantEvaluationCalls = callNumber + 1;
+      names =
+        callNumber === 0
+          ? this.state.participantNames
+          : (this.state.activeSpeakerNames ?? []);
+    }
+    return callback(names.map((innerText) => ({ innerText })));
+  };
 
   nth = (index: number): FakeLocator =>
     new FakeLocator(this.state, `join-button-${index}`);
@@ -185,6 +224,13 @@ class FakeLocator {
     if (this.selector.includes('Caption settings')) {
       return this.state.captionSettingsVisible ?? false;
     }
+    if (
+      this.selector.includes('aria-label="字幕"') ||
+      this.selector.includes('aria-label="Captions"') ||
+      this.selector.includes('aria-label="Live captions"')
+    ) {
+      return this.state.captionRegionVisible ?? false;
+    }
     if (this.selector.includes('マイクの使用')) {
       return (
         (this.state.voiceAudioConsentVisible ?? false) &&
@@ -235,7 +281,11 @@ class FakePage {
     }
   };
 
-  waitForTimeout = async (): Promise<void> => undefined;
+  waitForTimeout = async (milliseconds?: number): Promise<void> => {
+    if (milliseconds !== undefined) {
+      this.state.waitForTimeoutCalls?.push(milliseconds);
+    }
+  };
 
   screenshot = async (): Promise<void> => undefined;
 
@@ -252,7 +302,12 @@ class FakePage {
 
   keyboard = { press: async (): Promise<void> => undefined };
 
-  evaluate = async <Result>(pageFunction: () => Result): Promise<Result> => {
+  setViewportSize = async (): Promise<void> => undefined;
+
+  evaluate = async <Result, Argument>(
+    pageFunction: (argument: Argument) => Result,
+    argument: Argument,
+  ): Promise<Result> => {
     this.state.captionEvaluationCalls =
       (this.state.captionEvaluationCalls ?? 0) + 1;
     if (this.state.captionEvaluationErrors?.length) {
@@ -264,10 +319,30 @@ class FakePage {
     if (this.state.captionEvaluationError) {
       throw this.state.captionEvaluationError;
     }
+    if (this.state.participantNames !== undefined) {
+      const callNumber = this.state.participantEvaluationCalls ?? 0;
+      this.state.participantEvaluationCalls = callNumber + 1;
+      return (
+        callNumber === 0
+          ? this.state.participantNames
+          : (this.state.activeSpeakerNames ?? [])
+      ) as Result;
+    }
+    if (this.state.participantDom !== undefined) {
+      const globalRecord = globalThis as Record<string, unknown>;
+      const previousDocument = globalRecord.document;
+      globalRecord.document = this.state.participantDom;
+      try {
+        return pageFunction(argument);
+      } finally {
+        if (previousDocument === undefined) delete globalRecord.document;
+        else globalRecord.document = previousDocument;
+      }
+    }
     if (this.state.captionRows) {
       return this.state.captionRows as Result;
     }
-    return pageFunction();
+    return pageFunction(undefined as Argument);
   };
 }
 
@@ -284,6 +359,9 @@ const createRepository = (
     micSinkName: string;
     micCaptureSourceName: string;
   },
+  repositoryOptions: Partial<
+    ConstructorParameters<typeof PlaywrightMeetSessionRepository>[3]
+  > = {},
 ): PlaywrightMeetSessionRepository => {
   const environmentVariableReader: EnvironmentVariableReader = {
     read: () => null,
@@ -292,7 +370,12 @@ const createRepository = (
     transcriptRepository,
     totpGenerator,
     environmentVariableReader,
-    { headful: false, screenshotDir: '/tmp', voiceAudioDevices },
+    {
+      headful: false,
+      screenshotDir: '/tmp',
+      voiceAudioDevices,
+      ...repositoryOptions,
+    },
   );
   (repository as unknown as { page: Page }).page = page as unknown as Page;
   return repository;
@@ -415,6 +498,206 @@ describe('PlaywrightMeetSessionRepository voice consent joins', () => {
 
     expect(actions).toEqual([]);
     expect(state.voiceClicks).toEqual(['このデバイスでも参加']);
+  });
+});
+
+describe('PlaywrightMeetSessionRepository recording screen presenter', () => {
+  it('reads the notranslate name from each participant tile and ignores the bot tile controls', async () => {
+    const node = (
+      participantId: string,
+      name: string,
+      attributes: Array<{ name: string; value: string }> = [],
+    ): ParticipantDomNode => ({
+      getAttribute: (attributeName) =>
+        attributeName === 'data-participant-id'
+          ? participantId
+          : (attributes.find((attribute) => attribute.name === attributeName)
+              ?.value ?? null),
+      querySelector: (selector) =>
+        selector === '.notranslate'
+          ? {
+              getAttribute: () => null,
+              querySelector: () => null,
+              querySelectorAll: () => [],
+              attributes: [],
+              className: 'notranslate',
+              textContent: name,
+            }
+          : selector === '[aria-label]' && attributes.length > 0
+            ? {
+                getAttribute: (attributeName) =>
+                  attributes.find(
+                    (attribute) => attribute.name === attributeName,
+                  )?.value ?? null,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                attributes,
+                className: '',
+                textContent: '',
+              }
+            : null,
+      querySelectorAll: (selector) =>
+        selector === 'button' && attributes.length > 0
+          ? [
+              {
+                getAttribute: (attributeName) =>
+                  attributes.find(
+                    (attribute) => attribute.name === attributeName,
+                  )?.value ?? null,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                attributes,
+                className: 'button',
+                textContent: '',
+              },
+            ]
+          : selector === '*'
+            ? [
+                {
+                  getAttribute: () => null,
+                  querySelector: () => null,
+                  querySelectorAll: () => [],
+                  attributes: [],
+                  className: 'notranslate',
+                  textContent: name,
+                },
+              ]
+            : [],
+      attributes,
+      className: '',
+      textContent: '',
+    });
+    const state: FakePageState = {
+      url: 'https://meet.google.com/abc-defg-hij',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      participantDom: {
+        querySelectorAll: (selector) =>
+          selector === '[data-participant-id]'
+            ? [
+                node('bot-tile', 'Example Bot', [
+                  { name: 'aria-label', value: '背景とエフェクト' },
+                ]),
+                node('guest-tile', 'Example Bot'),
+              ]
+            : [],
+      },
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await expect(
+      (
+        repository as unknown as {
+          listOtherParticipantNames: () => Promise<string[]>;
+          listActiveSpeakerNames: () => Promise<string[]>;
+        }
+      ).listOtherParticipantNames(),
+    ).resolves.toEqual(['Example Bot']);
+    await expect(
+      (
+        repository as unknown as {
+          listOtherParticipantNames: () => Promise<string[]>;
+          listActiveSpeakerNames: () => Promise<string[]>;
+        }
+      ).listActiveSpeakerNames(),
+    ).resolves.toEqual([]);
+  });
+
+  it('updates the recording caption and active-speaker frame through the page', async () => {
+    const calls = {
+      caption: jest.fn(),
+      activeSpeaker: jest.fn(),
+    };
+    const page = {
+      evaluate: async <Result, Argument>(
+        pageFunction: (argument: Argument) => Result,
+        argument: Argument,
+      ): Promise<Result> => pageFunction(argument),
+    };
+    const originalWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      __setRecordingCaption: calls.caption,
+      __setRecordingActiveSpeaker: calls.activeSpeaker,
+    };
+    try {
+      const repository = createRepository(page as unknown as FakePage, {
+        generate: () => '654321',
+      });
+      const presenter = repository as unknown as {
+        showCaption: (caption: {
+          speakerName: string;
+          text: string;
+        }) => Promise<void>;
+        showActiveSpeaker: (speakerName: string | null) => Promise<void>;
+      };
+
+      await presenter.showCaption({ speakerName: '山田', text: '質問です' });
+      await presenter.showActiveSpeaker('山田');
+      await presenter.showActiveSpeaker(null);
+
+      expect(calls.caption).toHaveBeenCalledWith('山田', '質問です');
+      expect(calls.activeSpeaker).toHaveBeenNthCalledWith(1, '山田');
+      expect(calls.activeSpeaker).toHaveBeenNthCalledWith(2, null);
+    } finally {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+    }
+  });
+
+  it('uses the configured facilitator name and company when applying the recording layout', async () => {
+    let script = '';
+    const page = {
+      evaluate: async (
+        _pageFunction: unknown,
+        argument: string,
+      ): Promise<void> => {
+        script = argument;
+      },
+    };
+    const repository = createRepository(
+      page as unknown as FakePage,
+      { generate: () => '654321' },
+      undefined,
+      undefined,
+      { facilitatorName: '案内役', companyName: 'サンプル製作所' },
+    );
+
+    await repository.applyRecordingLayout();
+
+    expect(script).toContain('案内役');
+    expect(script).toContain('サンプル製作所');
+  });
+
+  it('does not retain the old multi-second fixed waits while enabling captions', async () => {
+    const state: FakePageState = {
+      url: '',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      captionSettingsVisible: true,
+      captionSelected: true,
+      waitForTimeoutCalls: [],
+    };
+    installCaptionLanguageDocument('english', 'Japanese', true, state);
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await repository.enableJapaneseCaptions();
+
+    expect(
+      state.waitForTimeoutCalls?.every((milliseconds) => milliseconds <= 100),
+    ).toBe(true);
   });
 });
 
@@ -1611,6 +1894,7 @@ describe('PlaywrightMeetSessionRepository session safeguards', () => {
       authenticatorSelected: false,
       captionSettingsVisible: true,
       captionSelected: false,
+      captionRegionVisible: true,
     };
     const events: string[] = [];
     installCaptionLanguageDocument('english', 'Japanese', true, state, 50);

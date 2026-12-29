@@ -40,6 +40,9 @@ class FakeMeetSessionRepository implements MeetSessionRepository {
   disableCamera = async (): Promise<void> => {
     this.disableCameraCount += 1;
   };
+  applyRecordingLayout = async (): Promise<void> => {
+    this.callOrder.push('recording-layout');
+  };
   detectJoinControls = async (): Promise<MeetControlsState> => this.controls;
   joinViaExistingDevice = async (): Promise<void> => {
     this.joinViaExistingDeviceCount += 1;
@@ -98,6 +101,65 @@ const configWith = (requireExistingDevice: boolean): MeetingSessionConfig => ({
 });
 
 describe('MeetingJoinAndTranscribeUseCase', () => {
+  it('speaks the greeting and consent question before a caption setup that never resolves', async () => {
+    const session = new FakeMeetSessionRepository({
+      existingDeviceJoinAvailable: false,
+      loneJoinAvailable: false,
+      plainJoinAvailable: true,
+      askToJoinAvailable: false,
+      otherParticipantCount: 2,
+    });
+    session.enableJapaneseCaptions = async () =>
+      new Promise<void>(() => undefined);
+    const spoken: string[] = [];
+    const gate: RecordingConsentGate = {
+      requestRecordingConsent: jest.fn(async () => {
+        spoken.push(
+          'こんにちは。',
+          '議事録の作成のために録画と文字起こしを行って良いでしょうか？',
+        );
+        return 'not-granted' as const;
+      }),
+      noteCaption: jest.fn(),
+    };
+    const run = new MeetingJoinAndTranscribeUseCase(
+      session,
+      credentialRepository,
+      silentTranscript,
+      new MeetJoinDecideUseCase(),
+      null,
+      undefined,
+      gate,
+    ).run({
+      config: {
+        ...configWith(false),
+        recording: {
+          outputFilePath: '/out/a.mp4',
+          aloneStopMs: 1000,
+          hardStopAtMs: null,
+        },
+      },
+    });
+
+    await expect(
+      Promise.race([
+        run,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error('caption setup delayed consent')),
+            50,
+          ),
+        ),
+      ]),
+    ).resolves.toEqual(
+      expect.objectContaining({ outcome: 'recording-consent-not-granted' }),
+    );
+    expect(spoken).toEqual([
+      'こんにちは。',
+      '議事録の作成のために録画と文字起こしを行って良いでしょうか？',
+    ]);
+  });
+
   it('pins the existing no-gate camera and microphone shutdown behavior', async () => {
     const session = new FakeMeetSessionRepository({
       existingDeviceJoinAvailable: false,
@@ -157,7 +219,40 @@ describe('MeetingJoinAndTranscribeUseCase', () => {
     expect(session.disableCameraCount).toBe(1);
     expect(session.disableMicAndCameraCount).toBe(0);
     expect(gate.requestRecordingConsent).toHaveBeenCalledTimes(1);
-    expect(recorder.start).toHaveBeenCalledTimes(1);
+    expect(recorder.start).not.toHaveBeenCalled();
+  });
+
+  it('applies the recording layout before requesting consent in the voice-consent path', async () => {
+    const session = new FakeMeetSessionRepository({
+      existingDeviceJoinAvailable: false,
+      loneJoinAvailable: false,
+      plainJoinAvailable: true,
+      askToJoinAvailable: false,
+      otherParticipantCount: 2,
+    });
+    const order: string[] = session.callOrder;
+    const gate: RecordingConsentGate = {
+      requestRecordingConsent: jest.fn(async () => {
+        order.push('consent');
+        return 'not-granted' as const;
+      }),
+      noteCaption: jest.fn(),
+    };
+    const useCase = new MeetingJoinAndTranscribeUseCase(
+      session,
+      credentialRepository,
+      silentTranscript,
+      new MeetJoinDecideUseCase(),
+      null,
+      undefined,
+      gate,
+    );
+
+    await useCase.run({ config: configWith(false) });
+
+    expect(order.indexOf('recording-layout')).toBeLessThan(
+      order.indexOf('consent'),
+    );
   });
 
   it('does not record or transcribe when consent is not granted', async () => {
@@ -198,7 +293,7 @@ describe('MeetingJoinAndTranscribeUseCase', () => {
     });
     expect(result.outcome).toBe('recording-consent-not-granted');
     expect(recorder.start).not.toHaveBeenCalled();
-    expect(session.callOrder).toEqual(['captions']);
+    expect(session.callOrder).toEqual(['recording-layout', 'captions']);
     expect(writtenLines).toEqual([]);
   });
   it('writes the caption lines observed before consent only after consent is granted', async () => {

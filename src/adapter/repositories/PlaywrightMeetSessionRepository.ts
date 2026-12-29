@@ -20,6 +20,9 @@ import {
   parseOtherParticipantCountFromPreJoinText,
 } from './MeetParticipantTextParser';
 import { VoiceAudioDevices } from '../../domain/usecases/adapter-interfaces/VoiceAudioDeviceRepository';
+import { buildRecordingOverlayScript } from './buildRecordingOverlayScript';
+import { RecordingScreenPresenter } from '../../domain/usecases/adapter-interfaces/RecordingScreenPresenter';
+import { MeetParticipantDirectory } from '../../domain/usecases/adapter-interfaces/MeetParticipantDirectory';
 
 const EXISTING_DEVICE_LABELS = [
   'このデバイスでも参加',
@@ -61,9 +64,17 @@ export type PlaywrightMeetSessionOptions = {
   screenshotDir: string;
   launchEnvironment?: Record<string, string>;
   voiceAudioDevices?: VoiceAudioDevices;
+  facilitatorName?: string;
+  companyName?: string;
+  botImageDataUrl?: string | null;
 };
 
-export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
+export class PlaywrightMeetSessionRepository
+  implements
+    MeetSessionRepository,
+    RecordingScreenPresenter,
+    MeetParticipantDirectory
+{
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private captionTimer: ReturnType<typeof setInterval> | null = null;
@@ -129,6 +140,55 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
       origin: 'https://meet.google.com',
     });
     this.page = await this.context.newPage();
+  };
+
+  applyRecordingLayout = async (): Promise<void> => {
+    const page = this.requirePage();
+    if (typeof page.setViewportSize === 'function')
+      await page.setViewportSize({ width: 1280, height: 720 });
+    const script = buildRecordingOverlayScript({
+      facilitatorName: this.options.facilitatorName ?? '進行役',
+      companyName: this.options.companyName ?? '',
+      botImageDataUrl: this.options.botImageDataUrl ?? null,
+      overlayIdAttribute: 'recording-overlay',
+    });
+    await page.evaluate((overlayScript) => {
+      new Function(overlayScript)();
+    }, script);
+  };
+
+  showCaption = async ({
+    speakerName,
+    text,
+  }: Parameters<RecordingScreenPresenter['showCaption']>[0]): Promise<void> => {
+    const page = this.requirePage();
+    const displayName = this.toRecordingSpeakerName(speakerName);
+    await page.evaluate(
+      ({ displayName, text }) => {
+        const recordingWindow = window as Window & {
+          __setRecordingCaption?: (speaker: string, caption: string) => void;
+        };
+        recordingWindow.__setRecordingCaption?.(displayName, text);
+      },
+      { displayName, text },
+    );
+  };
+
+  showActiveSpeaker = async (speakerName: string | null): Promise<void> => {
+    const page = this.requirePage();
+    const displayName = speakerName
+      ? this.toRecordingSpeakerName(speakerName)
+      : null;
+    await page.evaluate((name) => {
+      const recordingWindow = window as Window & {
+        __setRecordingActiveSpeaker?: (speaker: string | null) => void;
+        __setRecordingSpeaker?: (speaker: string | null) => void;
+      };
+      (
+        recordingWindow.__setRecordingActiveSpeaker ??
+        recordingWindow.__setRecordingSpeaker
+      )?.(name);
+    }, displayName);
   };
 
   private installAudioRouting = async (page: Page): Promise<void> => {
@@ -760,13 +820,11 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     const page = this.requirePage();
     if (!(await this.captionRegionPresent())) {
       const clicked = await this.clickFirstByText(CAPTION_TOGGLE_LABELS, 5000);
-      await page.waitForTimeout(1500);
       if (clicked && (await this.captionRegionPresent())) {
         this.transcriptRepository.event(`Captions enabled via "${clicked}".`);
       } else {
         await page.keyboard.press('Escape').catch(() => undefined);
         await page.keyboard.press('c').catch(() => undefined);
-        await page.waitForTimeout(1500);
         this.transcriptRepository.event(
           (await this.captionRegionPresent())
             ? 'Captions enabled via keyboard shortcut "c".'
@@ -774,7 +832,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         );
       }
     }
-    await page.waitForTimeout(2000);
     await this.setCaptionLanguageJapanese();
   };
 
@@ -818,6 +875,82 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     }
   };
 
+  listOtherParticipantNames = async (): Promise<string[]> => {
+    try {
+      const page = this.requirePage();
+      return await page.evaluate(() => {
+        const tiles = Array.from(
+          document.querySelectorAll('[data-participant-id]'),
+        );
+        const names: string[] = [];
+        const botTileIds = new Set(
+          tiles
+            .filter((tile) =>
+              /背景とエフェクト|background and effects/i.test(
+                `${tile.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''} ${tile.querySelector('[aria-label]')?.textContent ?? ''}`,
+              ),
+            )
+            .map((tile) => tile.getAttribute('data-participant-id')),
+        );
+        for (const tile of tiles) {
+          if (botTileIds.has(tile.getAttribute('data-participant-id')))
+            continue;
+          const name =
+            tile.querySelector('.notranslate')?.textContent?.trim() ?? '';
+          if (name && !names.includes(name)) names.push(name);
+        }
+        return names;
+      });
+    } catch (error) {
+      this.transcriptRepository.event(
+        `Participant name DOM read failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+  };
+
+  listActiveSpeakerNames = async (): Promise<string[]> => {
+    try {
+      const page = this.requirePage();
+      return await page.evaluate(() => {
+        const tiles = Array.from(
+          document.querySelectorAll('[data-participant-id]'),
+        );
+        const names: string[] = [];
+        const botTileIds = new Set(
+          tiles
+            .filter((tile) =>
+              /背景とエフェクト|background and effects/i.test(
+                `${tile.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''} ${tile.querySelector('[aria-label]')?.textContent ?? ''}`,
+              ),
+            )
+            .map((tile) => tile.getAttribute('data-participant-id')),
+        );
+        for (const tile of tiles) {
+          if (botTileIds.has(tile.getAttribute('data-participant-id')))
+            continue;
+          const attributes = Array.from(tile.attributes)
+            .map((attribute) => `${attribute.name}=${attribute.value}`)
+            .join(' ');
+          const isSpeaking =
+            /(?:speaking|is-speaking|話しています|発言中)/i.test(attributes) ||
+            tile.className.toString().match(/speaking|active-speaker/i) !==
+              null;
+          if (!isSpeaking) continue;
+          const name =
+            tile.querySelector('.notranslate')?.textContent?.trim() ?? '';
+          if (name && !names.includes(name)) names.push(name);
+        }
+        return names;
+      });
+    } catch (error) {
+      this.transcriptRepository.event(
+        `Active speaker DOM read failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+  };
+
   close = async (): Promise<void> => {
     if (this.captionTimer) {
       clearInterval(this.captionTimer);
@@ -849,7 +982,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     const page = this.requirePage();
     try {
       await this.clickFirstByText(CAPTION_SETTINGS_LABELS, 5000);
-      await page.waitForTimeout(800);
       await page.evaluate(() => {
         const combobox = document.querySelector(
           '[role="combobox"][aria-label="会議の言語"], [role="combobox"][aria-label="Meeting language"]',
@@ -858,7 +990,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
           (combobox as HTMLElement).click();
         }
       });
-      await page.waitForTimeout(700);
       await page.evaluate(() => {
         const options = Array.from(
           document.querySelectorAll('[role="option"]'),
@@ -873,9 +1004,8 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         }
       });
       let picked = false;
-      const selectionDeadline = Date.now() + 2000;
+      const selectionDeadline = Date.now() + 3000;
       while (Date.now() < selectionDeadline) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
         picked = await page.evaluate(() => {
           const japanese = Array.from(
             document.querySelectorAll('[role="option"]'),
@@ -892,6 +1022,7 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         if (picked) {
           break;
         }
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
       }
       this.transcriptRepository.event(
         picked
@@ -899,7 +1030,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
           : 'Japanese caption option was not selected.',
       );
       await page.keyboard.press('Escape').catch(() => undefined);
-      await page.waitForTimeout(300);
     } catch (error) {
       this.transcriptRepository.event(
         `Could not set caption language to Japanese: ${
@@ -1074,6 +1204,11 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
       })
       .catch(() => undefined);
   };
+
+  private toRecordingSpeakerName = (speakerName: string): string =>
+    speakerName === 'あなた' || speakerName === 'You'
+      ? (this.options.facilitatorName ?? '進行役')
+      : speakerName;
 
   private looksSignedIn = (url: string): boolean =>
     /myaccount\.google\.com|accounts\.google\.com\/SignOutOptions/.test(url);
