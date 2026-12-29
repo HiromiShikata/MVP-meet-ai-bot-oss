@@ -44,11 +44,23 @@ describe('DevDependencyMinimumVersions', () => {
     },
     {
       packagePath: 'node_modules/typescript-eslint',
-      required: { major: 8, minor: 73, patch: 0 },
+      required: { major: 8, minor: 77, patch: 0 },
     },
     {
       packagePath: 'node_modules/ignore',
-      required: { major: 7, minor: 0, patch: 16 },
+      required: { major: 7, minor: 0, patch: 18 },
+    },
+    {
+      packagePath: 'node_modules/playwright',
+      required: { major: 1, minor: 66, patch: 1 },
+    },
+    {
+      packagePath: 'node_modules/globals',
+      required: { major: 17, minor: 15, patch: 1 },
+    },
+    {
+      packagePath: 'node_modules/prettier',
+      required: { major: 3, minor: 10, patch: 3 },
     },
   ])(
     'pins $packagePath in package-lock.json to at least the required version',

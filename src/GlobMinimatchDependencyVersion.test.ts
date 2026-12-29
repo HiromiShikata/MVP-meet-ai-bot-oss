@@ -36,11 +36,11 @@ describe('GlobMinimatchDependencyVersion', () => {
   test.each([
     {
       packagePath: 'node_modules/glob',
-      required: { major: 14, minor: 0, patch: 2 },
+      required: { major: 15, minor: 0, patch: 10 },
     },
     {
       packagePath: 'node_modules/minimatch',
-      required: { major: 11, minor: 0, patch: 10 },
+      required: { major: 11, minor: 0, patch: 22 },
     },
   ])(
     'pins $packagePath in package-lock.json to a patched version',
