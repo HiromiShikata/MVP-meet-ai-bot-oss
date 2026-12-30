@@ -13,6 +13,29 @@ import {
 
 jest.setTimeout(120000);
 
+const trackedDirectories = new Set<string>();
+const trackedProcesses = new Set<ChildProcess>();
+
+const createTrackedDirectory = async (prefix: string): Promise<string> => {
+  const directory = await mkdtemp(join(process.cwd(), prefix));
+  trackedDirectories.add(directory);
+  return directory;
+};
+
+afterEach(async () => {
+  for (const process of trackedProcesses) {
+    if (process.exitCode === null && process.signalCode === null)
+      process.kill('SIGKILL');
+  }
+  trackedProcesses.clear();
+  await Promise.all(
+    [...trackedDirectories].map((directory) =>
+      fsPromises.rm(directory, { recursive: true, force: true }),
+    ),
+  );
+  trackedDirectories.clear();
+});
+
 class FakeCdpSession extends EventEmitter {
   readonly send = jest.fn(async (): Promise<void> => undefined);
 }
@@ -148,7 +171,9 @@ const readToneEndMs = (inputPath: string): number => {
   ]);
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(0);
-  const matches = [...result.stderr.matchAll(/silence_start:\s*(\d+(?:\.\d+)?)/g)];
+  const matches = [
+    ...result.stderr.matchAll(/silence_start:\s*(\d+(?:\.\d+)?)/g),
+  ];
   expect(matches.length).toBeGreaterThan(0);
   return Number(matches[matches.length - 1][1]) * 1000;
 };
@@ -243,7 +268,7 @@ const buildRealHarness = async (
   breakAudio = false,
   stopTimeoutMs = 10000,
 ): Promise<RecorderHarness> => {
-  const directory = await mkdtemp(join(process.cwd(), '.cdp-recorder-'));
+  const directory = await createTrackedDirectory('.cdp-recorder-');
   const fifoPaths = [
     join(directory, 'mic.fifo'),
     join(directory, 'speaker.fifo'),
@@ -273,6 +298,7 @@ const buildRealHarness = async (
       command,
       isAudio ? replacePulseInputs(args, fifoPaths) : args,
     );
+    trackedProcesses.add(process);
     if (isAudio) {
       resolveAudioSpawned();
       if (breakAudio) setTimeout(() => process.kill('SIGKILL'), 500);
@@ -316,7 +342,7 @@ const emitFrames = (cdp: FakeCdpSession, frame: Buffer): void => {
 
 describe('CdpTabMeetingRecorder external audio ffmpeg contract', () => {
   it('records both monitor devices without changing either loudness', async () => {
-    const directory = await mkdtemp(join(process.cwd(), '.cdp-recorder-'));
+    const directory = await createTrackedDirectory('.cdp-recorder-');
     const outputPath = join(directory, 'mixed.webm');
     const result = runCommand('ffmpeg', [
       '-y',
@@ -372,7 +398,7 @@ describe('CdpTabMeetingRecorder external audio ffmpeg contract', () => {
   });
 
   it('writes audio packets with regularly advancing timestamps', async () => {
-    const directory = await mkdtemp(join(process.cwd(), '.cdp-recorder-'));
+    const directory = await createTrackedDirectory('.cdp-recorder-');
     const outputPath = join(directory, 'mixed.webm');
     const result = runCommand('ffmpeg', [
       '-y',
@@ -530,7 +556,7 @@ describe('CdpTabMeetingRecorder mux alignment', () => {
   it.each([-600, 600])(
     'aligns flash and tone when audio starts %d ms from video capture',
     async (audioOffsetMs) => {
-      const directory = await mkdtemp(join(process.cwd(), '.mux-alignment-'));
+      const directory = await createTrackedDirectory('.mux-alignment-');
       const videoInputPath = join(directory, 'video.mkv');
       const audioInputPath = join(directory, 'audio.webm');
       const outputFilePath = join(directory, 'output.mp4');
@@ -574,10 +600,16 @@ describe('CdpTabMeetingRecorder mux alignment', () => {
         const flashPositionMs = readFlashPositionMs(outputFilePath);
         const toneOnsetMs = readToneOnsetMs(outputFilePath);
         const expectedPositionMs = audioOffsetMs < 0 ? 1600 : 1000;
-        expect(Math.abs(flashPositionMs - expectedPositionMs)).toBeLessThanOrEqual(200);
-        expect(Math.abs(toneOnsetMs - expectedPositionMs)).toBeLessThanOrEqual(200);
+        expect(
+          Math.abs(flashPositionMs - expectedPositionMs),
+        ).toBeLessThanOrEqual(200);
+        expect(Math.abs(toneOnsetMs - expectedPositionMs)).toBeLessThanOrEqual(
+          200,
+        );
         if (audioOffsetMs < 0)
-          expect(Math.abs(readToneEndMs(outputFilePath) - 2600)).toBeLessThanOrEqual(200);
+          expect(
+            Math.abs(readToneEndMs(outputFilePath) - 2600),
+          ).toBeLessThanOrEqual(200);
       } finally {
         await fsPromises.rm(directory, { recursive: true, force: true });
       }
@@ -585,7 +617,7 @@ describe('CdpTabMeetingRecorder mux alignment', () => {
   );
 
   it('keeps a tone that occurs before the first video frame', async () => {
-    const directory = await mkdtemp(join(process.cwd(), '.mux-alignment-'));
+    const directory = await createTrackedDirectory('.mux-alignment-');
     const videoInputPath = join(directory, 'video.mkv');
     const audioInputPath = join(directory, 'audio.webm');
     const outputFilePath = join(directory, 'output.mp4');
