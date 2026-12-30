@@ -156,6 +156,7 @@ describe('CdpTabMeetingRecorder capture origins', () => {
       });
       jest.setSystemTime(10000 + audioOffsetMs + 100);
       audio.stderr.write('out_time_us=100000\n');
+      await jest.advanceTimersByTimeAsync(0);
       expect(recorder.recordingOriginAtMs()).toBe(
         Math.min(10000, 10000 + audioOffsetMs),
       );
