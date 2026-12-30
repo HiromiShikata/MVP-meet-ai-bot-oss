@@ -2410,7 +2410,7 @@ describe('PlaywrightMeetSessionRepository admission', () => {
 });
 
 describe('CDP tab launch and sign-in navigation contract', () => {
-  it('uses load navigation for sign-in readiness', async () => {
+  it('ends sign-in readiness navigation once the destination is committed', async () => {
     const state: FakePageState = {
       url: 'https://myaccount.google.com/',
       emailFilled: null,
@@ -2428,7 +2428,10 @@ describe('CDP tab launch and sign-in navigation contract', () => {
       password: null,
       totpSecret: null,
     });
-    expect(state.gotoOptions).toEqual({ waitUntil: 'load', timeout: 60000 });
+    expect(state.gotoOptions).toEqual({
+      waitUntil: 'commit',
+      timeout: 60000,
+    });
   });
 
   it('does not type credentials into attached Chrome when the settled account URL is signed out', async () => {
@@ -2463,6 +2466,36 @@ describe('CDP tab launch and sign-in navigation contract', () => {
     expect(state.emailFilled).toBeNull();
     expect(state.passwordFilled).toBeNull();
     expect(events.join('\n')).toContain('not signed in');
+  });
+
+  it('waits through a signed-in redirect of more than ten seconds in attached Chrome', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://accounts.google.com/CheckCookie',
+      slowRedirectAfterMs: 12000,
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const repository = createRepository(
+      new FakePage(state),
+      { generate: () => '654321' },
+      undefined,
+      undefined,
+      { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+    );
+
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: null,
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
   });
 
   it('keeps the launched-Chrome credential flow after a signed-in account redirect', async () => {

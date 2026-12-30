@@ -329,4 +329,41 @@ describe('CdpTabMeetingRecorder process failures', () => {
     expect(() => audio.stdin.emit('error', new Error('EPIPE'))).not.toThrow();
     await recorder.discard();
   });
+
+  it('stops both processes and deletes the files when the screencast fails to start', async () => {
+    const video = new FakeChildProcess();
+    const audio = new FakeChildProcess();
+    const events: string[] = [];
+    const removed = jest.spyOn(fsPromises, 'rm').mockResolvedValue(undefined);
+    const cdp = new FakeCdpSession();
+    cdp.send.mockRejectedValueOnce(new Error('screencast refused'));
+    const spawned: string[][] = [];
+    const processes = [video, audio];
+    const recorder = new CdpTabMeetingRecorder(
+      () => new FakePage(cdp) as unknown as Page,
+      transcript(events),
+      (_command, args) => {
+        spawned.push(args);
+        const process = processes.shift() ?? new FakeChildProcess();
+        process.emitSpawn();
+        return process as unknown as ChildProcess;
+      },
+      20,
+    );
+
+    await expect(
+      recorder.start('/recording/meet-recording.mp4'),
+    ).rejects.toThrow('screencast refused');
+
+    expect(video.exitCode).not.toBeNull();
+    expect(audio.exitCode).not.toBeNull();
+    expect(spawned).toHaveLength(2);
+    expect(removed).toHaveBeenCalledWith(
+      '/recording/meet-recording.mp4.audio.webm',
+      { force: true },
+    );
+    await recorder.stop();
+    expect(spawned).toHaveLength(2);
+    removed.mockRestore();
+  });
 });

@@ -556,6 +556,38 @@ describe('ConversationRecordUseCase voice-level utterances', () => {
     ]);
   });
 
+  it('keeps a reply on one line when the earlier participant words complete during the reply', async () => {
+    const { repository, at } = await setUp();
+    await at(61000, () => voice('participant', 'start', 'p1'));
+    await at(63800, () => words('participant', 't1', '教えて'));
+    await at(63820, () => voice('participant', 'stop', 'p1'));
+    await at(64460, () => words('participant', 't1', '教えてください'));
+    await at(64470, () => words('bot', 't2', '申し訳'));
+    await at(64610, () => words('bot', 't2', '申し訳ありません'));
+    await at(64990, () => voice('bot', 'start', 'b1'));
+    await at(65000, () => ({
+      ...words('participant', 't1', '教えてください'),
+      completed: true,
+    }));
+    await at(65100, () => words('bot', 't2', '申し訳ありません。その'));
+    await at(66000, () =>
+      words(
+        'bot',
+        't2',
+        '申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。',
+      ),
+    );
+    await at(70000, () => voice('bot', 'stop', 'b1'));
+    await at(90000);
+    expect(lines(repository).map(([name, , text]) => [name, text])).toEqual([
+      ['Guest', '教えてください'],
+      [
+        'Bot',
+        '申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。',
+      ],
+    ]);
+  });
+
   it('writes no line for noise without text', async () => {
     const { repository, recorder, at } = await setUp();
     await at(1000, () => voice('participant', 'start', 'v1'));
