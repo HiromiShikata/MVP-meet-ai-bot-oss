@@ -10,7 +10,6 @@ import { MeetingSuperviseUseCase } from '../../../domain/usecases/MeetingSupervi
 import { MeetJoinDecideUseCase } from '../../../domain/usecases/MeetJoinDecideUseCase';
 import { RecordingStopDecideUseCase } from '../../../domain/usecases/RecordingStopDecideUseCase';
 import { FfmpegMeetingRecorder } from '../../repositories/FfmpegMeetingRecorder';
-import { CdpTabMeetingRecorder } from '../../repositories/CdpTabMeetingRecorder';
 import { FileTranscriptRepository } from '../../repositories/FileTranscriptRepository';
 import { describeSavedOutputs } from './describeSavedOutputs';
 import { NodeEnvironmentVariableReader } from '../../repositories/NodeEnvironmentVariableReader';
@@ -50,6 +49,7 @@ import { FileConversationLogRepository } from '../../repositories/FileConversati
 import { FileVoiceSessionEventRepository } from '../../repositories/FileVoiceSessionEventRepository';
 import { ConversationRecordUseCase } from '../../../domain/usecases/ConversationRecordUseCase';
 import { NodeBotImageFileRepository } from '../../repositories/NodeBotImageFileRepository';
+import { createCdpTabMeetingRecorder } from './createCdpTabMeetingRecorder';
 
 const parseArguments = (
   argv: string[],
@@ -361,10 +361,11 @@ const main = async (): Promise<void> => {
   const actualRecorder =
     recording !== null && !preJoinOnly
       ? launchOptions.chromeCdpEndpoint
-        ? new CdpTabMeetingRecorder(
-            () => meetSessionRepository.getPage(),
+        ? createCdpTabMeetingRecorder({
+            pageGetter: () => meetSessionRepository.getPage(),
             transcriptRepository,
-          )
+            voiceConsentEnabled: voiceConsentOptions.enabled,
+          })
         : new FfmpegMeetingRecorder(
             new NodeRecordingProcessHost(),
             transcriptRepository,

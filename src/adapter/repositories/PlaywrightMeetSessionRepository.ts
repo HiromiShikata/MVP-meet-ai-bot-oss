@@ -101,11 +101,40 @@ export class PlaywrightMeetSessionRepository
   ): Promise<void> => {
     const endpoint = this.options.chromeCdpEndpoint;
     if (endpoint) {
-      this.browser = await chromium.connectOverCDP(endpoint);
+      if (!this.browser || !this.browser.isConnected())
+        this.browser = await chromium.connectOverCDP(endpoint);
       this.context = this.browser.contexts()[0];
       if (!this.context)
         throw new Error('Connected Chrome has no browser context');
-      this.page = await this.context.newPage();
+      if (this.page && !this.page.isClosed?.()) return;
+      const browserSession = await this.browser.newBrowserCDPSession();
+      const { targetId } = await browserSession.send('Target.createTarget', {
+        url: 'about:blank',
+        newWindow: true,
+      });
+      await browserSession.detach();
+      const deadline = Date.now() + 60000;
+      let meetingPage: Page | null = null;
+      while (Date.now() < deadline) {
+        for (const page of this.context.pages()) {
+          const pageSession = await this.context.newCDPSession(page);
+          try {
+            const targetInfo = await pageSession.send('Target.getTargetInfo');
+            if (targetInfo.targetInfo.targetId === targetId) {
+              meetingPage = page;
+              break;
+            }
+          } finally {
+            await pageSession.detach();
+          }
+        }
+        if (meetingPage) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!meetingPage)
+        throw new Error(`Created Chrome target was not found: ${targetId}`);
+      this.page = meetingPage;
+      await this.installAudioRouting(meetingPage);
       this.connectedOverCdp = true;
       return;
     }
@@ -383,28 +412,28 @@ export class PlaywrightMeetSessionRepository
       'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&flowEntry=ServiceLogin',
       { waitUntil: 'commit', timeout: 60000 },
     );
-    await page.waitForTimeout(3000);
-    if (this.looksSignedIn(page.url())) {
-      this.transcriptRepository.event(
-        'Google session already active; skipping sign-in.',
-      );
-      return 'already-signed-in';
-    }
-    await page.waitForTimeout(1500);
-    if (this.looksSignedIn(page.url())) {
-      this.transcriptRepository.event(
-        'Google session already active; skipping sign-in.',
-      );
-      return 'already-signed-in';
-    }
-
     const emailInput = page
       .locator(
         'input[type="email"], input[name="identifier"], input[autocomplete="username"], input[autocomplete="email"]',
       )
       .first();
+    let emailVisible = false;
+    for (let waitedMs = 0; waitedMs <= 60000; waitedMs += 500) {
+      if (this.looksSignedIn(page.url())) {
+        this.transcriptRepository.event(
+          'Google session already active; skipping sign-in.',
+        );
+        return 'already-signed-in';
+      }
+      if (await emailInput.isVisible()) {
+        emailVisible = true;
+        break;
+      }
+      if (waitedMs === 60000) break;
+      await page.waitForTimeout(500);
+    }
     try {
-      await emailInput.waitFor({ state: 'visible', timeout: 8000 });
+      if (!emailVisible) throw new Error('Email input did not become visible');
       await emailInput.fill(credential.email);
       await page
         .locator(
@@ -976,8 +1005,8 @@ export class PlaywrightMeetSessionRepository
     if (!this.connectedOverCdp && this.context) {
       await this.context.close().catch(() => undefined);
     }
+    if (!this.connectedOverCdp) this.browser = null;
     this.context = null;
-    this.browser = null;
     this.connectedOverCdp = false;
   };
 

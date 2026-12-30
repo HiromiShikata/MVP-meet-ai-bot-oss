@@ -257,7 +257,8 @@ such a flag is read as that flag's value. Alternatively pass the URL with `--url
 By default the bot launches its own Chrome. When `MEET_CHROME_CDP_ENDPOINT` is
 set, it connects to a Chrome that is already running (for example one that is
 already signed in to the bot's Google account) through the Chrome DevTools
-Protocol, opens a new tab for the meeting, and with `--record` records that tab.
+Protocol, opens a new window for the meeting, and with `--record` records that
+window.
 
 ```bash
 google-chrome --remote-debugging-port=9222 --user-data-dir=/path/to/profile
