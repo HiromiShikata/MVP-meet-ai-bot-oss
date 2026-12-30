@@ -2468,6 +2468,79 @@ describe('CDP tab launch and sign-in navigation contract', () => {
     expect(events.join('\n')).toContain('not signed in');
   });
 
+  const signInFormPaths = [
+    '/v3/signin/identifier',
+    '/v3/signin/accountchooser',
+    '/v3/signin/confirmidentifier',
+    '/v3/signin/challenge/password',
+  ];
+
+  it.each(signInFormPaths)(
+    'reports a settled sign-in form page as signed out within 3500 ms: %s',
+    async (path) => {
+      const state: FakePageState = {
+        url: '',
+        gotoResultUrl: `https://accounts.google.com${path}`,
+        emailFilled: null,
+        passwordFilled: null,
+        totpFilled: null,
+        clickedLabels: [],
+        passwordSubmitted: false,
+        tryAnotherWaySelected: false,
+        authenticatorSelected: false,
+        waitForTimeoutCalls: [],
+      };
+      const repository = createRepository(
+        new FakePage(state),
+        { generate: () => '654321' },
+        undefined,
+        undefined,
+        { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+      );
+
+      const result = await repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: 'password',
+        totpSecret: 'totp-secret',
+      });
+
+      expect(result).toBe('not-signed-in');
+      expect(state.emailFilled).toBeNull();
+      expect(state.passwordFilled).toBeNull();
+      expect(state.waitedForTimeoutMs).toBeLessThanOrEqual(3500);
+    },
+  );
+
+  it('recognizes a sign-in form redirect to the account page without typing', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://accounts.google.com/v3/signin/identifier',
+      slowRedirectAfterMs: 2000,
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      waitForTimeoutCalls: [],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    const result = await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: 'password',
+      totpSecret: 'totp-secret',
+    });
+
+    expect(result).toBe('already-signed-in');
+    expect(state.emailFilled).toBeNull();
+    expect(state.passwordFilled).toBeNull();
+    expect(state.waitedForTimeoutMs).toBeLessThanOrEqual(3500);
+  });
+
   it('waits through a signed-in redirect of more than ten seconds in attached Chrome', async () => {
     const state: FakePageState = {
       url: '',
