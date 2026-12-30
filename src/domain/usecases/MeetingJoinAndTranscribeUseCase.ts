@@ -10,6 +10,7 @@ import { RecordingConsentGate } from './adapter-interfaces/RecordingConsentGate'
 export type MeetJoinAttemptOutcome =
   | 'transcribing'
   | 'challenge-blocked'
+  | 'not-signed-in'
   | 'not-joined'
   | 'not-admitted'
   | 'chat-notice-not-confirmed'
@@ -49,6 +50,16 @@ export class MeetingJoinAndTranscribeUseCase {
       return {
         outcome: 'challenge-blocked',
         detail: 'sign-in challenge blocked',
+        otherParticipantCount: null,
+      };
+    }
+    if (signInResult === 'not-signed-in') {
+      this.transcriptRepository.event(
+        'Google account is not signed in; stopping this attempt.',
+      );
+      return {
+        outcome: 'not-signed-in',
+        detail: 'Google account is not signed in',
         otherParticipantCount: null,
       };
     }

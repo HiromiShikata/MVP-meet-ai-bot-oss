@@ -408,6 +408,31 @@ export class PlaywrightMeetSessionRepository
     credential: GoogleCredential,
   ): Promise<MeetSignInResult> => {
     const page = this.requirePage();
+    await page.goto('https://myaccount.google.com/', {
+      waitUntil: 'load',
+      timeout: 60000,
+    });
+    let previousUrl = page.url();
+    let stableReads = 0;
+    for (let waitedMs = 0; waitedMs < 3000; waitedMs += 500) {
+      await page.waitForTimeout(500);
+      const currentUrl = page.url();
+      stableReads = currentUrl === previousUrl ? stableReads + 1 : 0;
+      previousUrl = currentUrl;
+      if (stableReads >= 2) break;
+    }
+    if (new URL(previousUrl).hostname === 'myaccount.google.com') {
+      this.transcriptRepository.event(
+        'Google session already active; skipping sign-in.',
+      );
+      return 'already-signed-in';
+    }
+    if (this.options.chromeCdpEndpoint) {
+      this.transcriptRepository.event(
+        'Google account is not signed in on the attached Chrome session.',
+      );
+      return 'not-signed-in';
+    }
     await page.goto(
       'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&flowEntry=ServiceLogin',
       { waitUntil: 'commit', timeout: 60000 },
@@ -419,7 +444,7 @@ export class PlaywrightMeetSessionRepository
       .first();
     let emailVisible = false;
     for (let waitedMs = 0; waitedMs <= 60000; waitedMs += 500) {
-      if (this.looksSignedIn(page.url())) {
+      if (new URL(page.url()).hostname === 'myaccount.google.com') {
         this.transcriptRepository.event(
           'Google session already active; skipping sign-in.',
         );
@@ -442,7 +467,7 @@ export class PlaywrightMeetSessionRepository
         .first()
         .click();
     } catch (error) {
-      if (this.looksSignedIn(page.url())) {
+      if (new URL(page.url()).hostname === 'myaccount.google.com') {
         this.transcriptRepository.event(
           'Google session already active; skipping sign-in.',
         );

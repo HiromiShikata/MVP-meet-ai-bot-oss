@@ -3,7 +3,7 @@ import { MeetControlsState } from '../../entities/MeetControlsState';
 import { TranscriptLine } from '../../entities/TranscriptLine';
 
 export type MeetSignInResult =
-  'already-signed-in' | 'signed-in' | 'challenge-blocked';
+  'already-signed-in' | 'signed-in' | 'challenge-blocked' | 'not-signed-in';
 export type ChatMessagePostResult = 'posted' | 'not-confirmed';
 
 export interface MeetSessionRepository {

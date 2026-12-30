@@ -180,6 +180,10 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   speak = (text: string): Promise<void> =>
     new Promise<void>((resolve) => {
+      if (this.inputSpeechActive || this.pendingReplies.length > 0) {
+        resolve();
+        return;
+      }
       this.queuedSpeech.push({ text, resolve });
       void this.startNextSpeech();
     });
@@ -329,6 +333,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.closed) return;
     if (event.type === 'local.input_speech.started') {
       this.inputSpeechActive = true;
+      for (const queued of this.queuedSpeech.splice(0)) queued.resolve();
       this.inputSpeechStoppedAtMs = null;
       this.inputSpeechStartedAtMs = null;
       this.inputSpeechId = null;
