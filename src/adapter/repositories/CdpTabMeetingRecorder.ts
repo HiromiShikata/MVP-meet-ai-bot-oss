@@ -218,6 +218,19 @@ export class CdpTabMeetingRecorder implements MeetingRecorder {
       videoProcess.once('spawn', onSpawn);
       videoProcess.once('error', onError);
     });
+    try {
+      await this.startCapture(videoProcess, this.page, audioPath);
+    } catch (error) {
+      await this.discard().catch(() => undefined);
+      throw error;
+    }
+  };
+
+  private startCapture = async (
+    videoProcess: ChildProcess,
+    page: Page,
+    audioPath: string,
+  ): Promise<void> => {
     let audioProcess: ChildProcess;
     try {
       audioProcess = this.spawnProcess(
@@ -256,7 +269,7 @@ export class CdpTabMeetingRecorder implements MeetingRecorder {
         `Audio ffmpeg exited with code ${code ?? 1}; stderr tail: ${stderr}`,
       );
     });
-    const cdp = await this.page.context().newCDPSession(this.page);
+    const cdp = await page.context().newCDPSession(page);
     this.screencastSession = cdp;
     cdp.on('Page.screencastFrame', async (event) => {
       this.frame = Buffer.from(event.data, 'base64');

@@ -193,6 +193,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     speaker.frameOffTimer = null;
     speaker.frameLit = true;
     speaker.voiceOn = true;
+    if (speech.speakerRole === 'participant') this.noteParticipantStarted();
     const latest = speaker.latest;
     if (latest !== null && !latest.written && !latest.voiced) {
       latest.voiced = true;
@@ -344,12 +345,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
   ): Utterance => {
     const speaker = this.speakers.participant;
     const text = speech.text.trim();
-    const bot = this.speakers.bot.latest;
-    if (
-      bot !== null &&
-      PARTICIPANT_SENTENCE_END_PATTERN.test(this.utteranceText(bot))
-    )
-      this.participantInterrupted = true;
+    if (continued === null) this.noteParticipantStarted();
     const resumed =
       continued !== null &&
       !continued.utterance.written &&
@@ -384,6 +380,15 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     };
     this.closeAfter(utterance, UNFINISHED_PARTICIPANT_JOIN_MS);
     return utterance;
+  };
+
+  private noteParticipantStarted = (): void => {
+    const bot = this.speakers.bot.latest;
+    if (
+      bot !== null &&
+      PARTICIPANT_SENTENCE_END_PATTERN.test(this.utteranceText(bot))
+    )
+      this.participantInterrupted = true;
   };
 
   private joinableParticipantLine = (

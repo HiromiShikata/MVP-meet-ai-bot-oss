@@ -70,6 +70,11 @@ export type PlaywrightMeetSessionOptions = {
   chromeCdpEndpoint?: string | null;
 };
 
+const SIGN_IN_POLL_MS = 500;
+const SIGN_IN_DESTINATION_SETTLE_MS = 1000;
+const SIGN_IN_PAGE_SETTLE_MS = 15000;
+const SIGN_IN_REDIRECT_LIMIT_MS = 30000;
+
 export class PlaywrightMeetSessionRepository
   implements
     MeetSessionRepository,
@@ -404,24 +409,39 @@ export class PlaywrightMeetSessionRepository
     }, this.options.voiceAudioDevices ?? null);
   };
 
+  private waitForSignInDestination = async (page: Page): Promise<URL> => {
+    let previousUrl = page.url();
+    let unchangedMs = 0;
+    for (let waitedMs = 0; waitedMs < SIGN_IN_REDIRECT_LIMIT_MS;) {
+      await page.waitForTimeout(SIGN_IN_POLL_MS);
+      waitedMs += SIGN_IN_POLL_MS;
+      const currentUrl = page.url();
+      unchangedMs =
+        currentUrl === previousUrl ? unchangedMs + SIGN_IN_POLL_MS : 0;
+      previousUrl = currentUrl;
+      const { hostname, pathname } = new URL(currentUrl);
+      const decided =
+        hostname === 'myaccount.google.com' ||
+        pathname.startsWith('/account/about');
+      if (
+        unchangedMs >=
+        (decided ? SIGN_IN_DESTINATION_SETTLE_MS : SIGN_IN_PAGE_SETTLE_MS)
+      )
+        break;
+    }
+    return new URL(previousUrl);
+  };
+
   signInIfNeeded = async (
     credential: GoogleCredential,
   ): Promise<MeetSignInResult> => {
     const page = this.requirePage();
     await page.goto('https://myaccount.google.com/', {
-      waitUntil: 'load',
+      waitUntil: 'commit',
       timeout: 60000,
     });
-    let previousUrl = page.url();
-    let stableReads = 0;
-    for (let waitedMs = 0; waitedMs < 3000; waitedMs += 500) {
-      await page.waitForTimeout(500);
-      const currentUrl = page.url();
-      stableReads = currentUrl === previousUrl ? stableReads + 1 : 0;
-      previousUrl = currentUrl;
-      if (stableReads >= 2) break;
-    }
-    if (new URL(previousUrl).hostname === 'myaccount.google.com') {
+    const destinationUrl = await this.waitForSignInDestination(page);
+    if (destinationUrl.hostname === 'myaccount.google.com') {
       this.transcriptRepository.event(
         'Google session already active; skipping sign-in.',
       );
