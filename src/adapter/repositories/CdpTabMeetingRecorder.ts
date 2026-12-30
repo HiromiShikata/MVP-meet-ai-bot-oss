@@ -16,13 +16,9 @@ export const buildTabRecordingMuxArguments = (input: {
     : []),
   '-i',
   input.videoInputPath,
-  ...(input.audioOffsetMs === undefined || input.audioOffsetMs === 0
-    ? []
-    : [
-        ...(input.audioOffsetMs > 0
-          ? ['-itsoffset', String(input.audioOffsetMs / 1000)]
-          : []),
-      ]),
+  ...(input.audioOffsetMs !== undefined && input.audioOffsetMs > 0
+    ? ['-itsoffset', String(input.audioOffsetMs / 1000)]
+    : []),
   '-i',
   input.audioInputPath,
   '-c:v',
