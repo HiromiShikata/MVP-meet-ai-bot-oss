@@ -1,28 +1,23 @@
 import { Page } from 'playwright';
 import { TranscriptRepository } from '../../../domain/usecases/adapter-interfaces/TranscriptRepository';
-import { CdpTabMeetingRecorder } from '../../repositories/CdpTabMeetingRecorder';
 import { createCdpTabMeetingRecorder } from './createCdpTabMeetingRecorder';
 
-jest.mock('../../repositories/CdpTabMeetingRecorder', () => ({
-  CdpTabMeetingRecorder: jest.fn(),
-}));
-
 describe('createCdpTabMeetingRecorder', () => {
-  it('rejects missing remote audio when voice consent is enabled', () => {
-    const page = {} as Page;
-    const transcriptRepository = {} as TranscriptRepository;
-    createCdpTabMeetingRecorder({
-      pageGetter: () => page,
-      transcriptRepository,
-      voiceConsentEnabled: true,
-    });
+  test.each([true, false])(
+    'creates a recorder with voice consent setting %s',
+    (voiceConsentEnabled) => {
+      const page = {} as Page;
+      const transcriptRepository = {} as TranscriptRepository;
 
-    expect(CdpTabMeetingRecorder).toHaveBeenCalledWith(
-      expect.any(Function),
-      transcriptRepository,
-      expect.any(Function),
-      expect.any(Number),
-      true,
-    );
-  });
+      const recorder = createCdpTabMeetingRecorder({
+        pageGetter: () => page,
+        transcriptRepository,
+        voiceConsentEnabled,
+      });
+
+      expect(recorder.rejectsWithoutRemoteAudio).toBe(voiceConsentEnabled);
+      expect(recorder.pageGetter()).toBe(page);
+      expect(recorder.transcriptRepository).toBe(transcriptRepository);
+    },
+  );
 });
