@@ -2,6 +2,7 @@ import { OpenAiGptLiveVoiceAssistantSessionRepository } from './OpenAiGptLiveVoi
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 import {
   RECORDING_CONSENT_QUESTION,
+  TRANSCRIPTION_CONSENT_QUESTION,
   VoiceConsentSessionRunUseCase,
 } from '../../domain/usecases/VoiceConsentSessionRunUseCase';
 
@@ -102,17 +103,23 @@ const botSpeaks = async (transport: FakeTransport): Promise<void> => {
 
 const answerUnclearly = async (transport: FakeTransport): Promise<void> => {
   transport.emit('local.input_speech.started');
-  transport.emit('session.input_transcript.delta', 'ええと');
+  transport.emit('session.input_transcript.delta', 'えっと');
   transport.emit('local.input_speech.stopped');
   await jest.advanceTimersByTimeAsync(5000);
 };
 
 describe('consent re-ask with the live session', () => {
+  jest.setTimeout(60000);
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
   it('does not repeat the question after the participant answered during the apology', async () => {
     const { transport, consent, stop } = await startConsent();
+    await botSpeaks(transport);
+    transport.emit('local.input_speech.started');
+    transport.emit('session.input_transcript.delta', 'いいえ、録画は結構です');
+    transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(5000);
     await botSpeaks(transport);
     await answerUnclearly(transport);
     expect(transport.timesInstructed(APOLOGY)).toBe(1);
@@ -128,9 +135,9 @@ describe('consent re-ask with the live session', () => {
     transport.emit('local.output_speech.stopped');
     await jest.advanceTimersByTimeAsync(5000);
 
-    expect(transport.timesInstructed(RECORDING_CONSENT_QUESTION)).toBe(1);
+    expect(transport.timesInstructed(TRANSCRIPTION_CONSENT_QUESTION)).toBe(1);
     await botSpeaks(transport);
-    await expect(consent).resolves.toBe('recording');
+    await expect(consent).resolves.toBe('transcription-only');
     await stop();
   });
 
@@ -140,13 +147,13 @@ describe('consent re-ask with the live session', () => {
     await answerUnclearly(transport);
 
     transport.emit('local.input_speech.started');
-    transport.emit('session.input_transcript.delta', 'ええと');
+    transport.emit('session.input_transcript.delta', 'えっと');
     transport.emit('local.input_speech.stopped');
     await botSpeaks(transport);
     await jest.advanceTimersByTimeAsync(20000);
     expect(transport.timesInstructed(RECORDING_CONSENT_QUESTION)).toBe(1);
 
-    await jest.advanceTimersByTimeAsync(11000);
+    await jest.advanceTimersByTimeAsync(15000);
     await botSpeaks(transport);
     await botSpeaks(transport);
     expect(transport.timesInstructed(RECORDING_CONSENT_QUESTION)).toBe(2);

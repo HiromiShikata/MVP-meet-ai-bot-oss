@@ -111,6 +111,8 @@ class FlowVoiceSession implements VoiceAssistantSessionRepository {
   };
   waitForConsentReply = async (): Promise<VoiceConsentReplyEvent | null> =>
     this.replies.shift() ?? null;
+  startReAsk = (): void => undefined;
+  participantSpokeSinceReAskStarted = (): boolean => false;
   listenForUtterances = (listener: (event: VoiceUtterance) => void): void => {
     this.utteranceListener = listener;
   };

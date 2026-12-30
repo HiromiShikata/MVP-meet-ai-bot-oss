@@ -27,6 +27,8 @@ class FakeSession implements VoiceAssistantSessionRepository {
   speechActivityListener: (() => void) | null = null;
   onSpeak: ((text: string) => void) | null = null;
   emptyReplyCount = 0;
+  startReAsk = (): void => undefined;
+  participantSpokeSinceReAskStarted = (): boolean => false;
   listenForUtterances = (handler: (event: VoiceUtterance) => void): void => {
     this.listener = handler;
   };

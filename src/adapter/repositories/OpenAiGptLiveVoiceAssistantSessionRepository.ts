@@ -79,6 +79,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private outputSpeechVersion = 0;
   private outputTranscriptSettled: (() => void) | null = null;
   private inputSpeechActive = false;
+  private participantSpeechSinceReAsk: boolean | null = null;
   private inputSpeechStoppedAtMs: number | null = null;
   private lastInputTranscriptAtMs: number | null = null;
   private inputFrameSpeechId: string | null = null;
@@ -190,7 +191,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     new Promise<void>((resolve) => {
       if (
         delivery === 'unless-participant-answers' &&
-        this.participantIsAnswering()
+        this.participantSpokeSinceReAskStarted()
       ) {
         resolve();
         return;
@@ -209,7 +210,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (request === undefined) return;
     if (
       request.delivery === 'unless-participant-answers' &&
-      this.participantIsAnswering()
+      this.participantSpokeSinceReAskStarted()
     ) {
       request.resolve();
       void this.startNextSpeech();
@@ -233,6 +234,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       }
     }, 10000);
   };
+
+  startReAsk = (): void => {
+    this.participantSpeechSinceReAsk = false;
+  };
+
+  participantSpokeSinceReAskStarted = (): boolean =>
+    this.participantSpeechSinceReAsk === true || this.participantIsAnswering();
 
   private participantIsAnswering = (): boolean =>
     this.inputSpeechActive || this.pendingReplies.length > 0;
@@ -355,6 +363,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.closed) return;
     if (event.type === 'local.input_speech.started') {
       this.inputSpeechActive = true;
+      if (this.participantSpeechSinceReAsk !== null)
+        this.participantSpeechSinceReAsk = true;
       this.queuedSpeech = this.queuedSpeech.filter((queued) => {
         if (queued.delivery === 'always') return true;
         queued.resolve();

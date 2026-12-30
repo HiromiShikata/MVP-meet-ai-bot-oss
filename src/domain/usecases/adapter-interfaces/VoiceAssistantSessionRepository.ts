@@ -16,6 +16,8 @@ export type VoiceSpeechDelivery = 'always' | 'unless-participant-answers';
 
 export interface VoiceAssistantSessionRepository {
   open: (input: { instructions: string }) => Promise<void>;
+  startReAsk(): void;
+  participantSpokeSinceReAskStarted(): boolean;
   speak: (text: string, delivery?: VoiceSpeechDelivery) => Promise<void>;
   waitForConsentReply: (
     timeoutMs: number,

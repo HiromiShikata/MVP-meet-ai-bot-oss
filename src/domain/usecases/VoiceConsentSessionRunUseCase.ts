@@ -284,6 +284,18 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     let state = this.consentDecider.startAsking(this.options.now());
     void this.recordState(question, state, null);
     void this.options.session.speak(text);
+    let questionOwed = false;
+    let questionDeferred = false;
+    const reAsk = async (): Promise<void> => {
+      await this.options.session.speak(
+        'すみません、もう一度お伺いしてもよろしいでしょうか？',
+        'unless-participant-answers',
+      );
+      questionOwed =
+        !questionDeferred &&
+        this.options.session.participantSpokeSinceReAskStarted();
+      await this.options.session.speak(text, 'unless-participant-answers');
+    };
     while (state.phase === 'asking') {
       if (this.mustStop()) return 'stopped';
       const askedAtMs = state.askedAtMs;
@@ -351,16 +363,27 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       } else {
         event = { kind: 'time-passed', nowMs: this.options.now() };
       }
+      if (questionOwed && event.kind === 'reply' && event.reply === 'unclear') {
+        state = { phase: 'asking', askedAtMs: event.atMs, askCount: 2 };
+        continue;
+      }
+      if (
+        questionOwed &&
+        event.kind === 'time-passed' &&
+        event.nowMs - askedAtMs >= VOICE_CONSENT_NO_ANSWER_TIMEOUT_MS
+      ) {
+        questionOwed = false;
+        questionDeferred = true;
+        state = { phase: 'asking', askedAtMs: event.nowMs, askCount: 2 };
+        this.options.session.startReAsk();
+        await reAsk();
+        continue;
+      }
       state = this.consentDecider.run({ state, event });
       if (state === previous) continue;
+      if (state.phase === 'asking') this.options.session.startReAsk();
       await this.recordState(question, state, answer);
-      if (state.phase === 'asking') {
-        await this.options.session.speak(
-          'すみません、もう一度お伺いしてもよろしいでしょうか？',
-          'unless-participant-answers',
-        );
-        await this.options.session.speak(text, 'unless-participant-answers');
-      }
+      if (state.phase === 'asking') await reAsk();
     }
     if (state.phase === 'granted') return 'ok';
     if (state.phase === 'refused') return 'refused';
