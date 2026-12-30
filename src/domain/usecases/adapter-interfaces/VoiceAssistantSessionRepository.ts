@@ -12,9 +12,11 @@ export type VoiceUtterance = {
   reply: VoiceConsentReply;
 };
 
+export type VoiceSpeechDelivery = 'always' | 'unless-participant-answers';
+
 export interface VoiceAssistantSessionRepository {
   open: (input: { instructions: string }) => Promise<void>;
-  speak: (text: string) => Promise<void>;
+  speak: (text: string, delivery?: VoiceSpeechDelivery) => Promise<void>;
   waitForConsentReply: (
     timeoutMs: number,
   ) => Promise<VoiceConsentReplyEvent | null>;

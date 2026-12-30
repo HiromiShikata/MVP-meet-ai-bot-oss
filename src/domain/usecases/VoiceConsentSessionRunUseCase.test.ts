@@ -3,6 +3,7 @@ import { VoiceSpeech } from '../entities/VoiceSpeech';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
+  VoiceSpeechDelivery,
   VoiceUtterance,
 } from './adapter-interfaces/VoiceAssistantSessionRepository';
 import { VoiceConsentRecordRepository } from './adapter-interfaces/VoiceConsentRecordRepository';
@@ -38,7 +39,13 @@ class FakeSession implements VoiceAssistantSessionRepository {
   open = async (input: { instructions: string }): Promise<void> => {
     this.opened.push(input);
   };
-  speak = async (text: string): Promise<void> => {
+  yieldingSpoken: string[] = [];
+  speak = async (
+    text: string,
+    delivery?: VoiceSpeechDelivery,
+  ): Promise<void> => {
+    if (delivery === 'unless-participant-answers')
+      this.yieldingSpoken.push(text);
     this.onSpeak?.(text);
     this.spoken.push(text);
   };
@@ -549,28 +556,23 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
     ]);
   });
 
-  it('does not send a queued repeat question after an answer arrives during the retry apology', async () => {
+  it('lets only the repeat apology and question yield to a participant who is answering', async () => {
     const session = new FakeSession();
     session.replies = [
       { reply: 'unclear', utterance: 'ええと', atMs: 1100 },
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
     ];
-    session.onSpeak = (text) => {
-      if (text === 'すみません、もう一度お伺いしてもよろしいでしょうか？') {
-        session.replies.unshift({
-          reply: 'ok',
-          utterance: 'はい、録画して大丈夫です',
-          atMs: 1200,
-        });
-      }
-    };
 
-    await expect(
-      run(session, [], { captions: [guestAnswerCaption] }).requestRecordingConsent(),
-    ).resolves.toBe('granted');
-    expect(session.spoken).toEqual([
-      RECORDING_CONSENT_QUESTION,
+    await run(session, [], {
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest Taro'],
+        listActiveSpeakerNames: async () => [],
+      },
+    }).requestRecordingConsent();
+
+    expect(session.yieldingSpoken).toEqual([
       'すみません、もう一度お伺いしてもよろしいでしょうか？',
-      'ありがとうございます。では開始させていただきます。',
+      RECORDING_CONSENT_QUESTION,
     ]);
   });
 

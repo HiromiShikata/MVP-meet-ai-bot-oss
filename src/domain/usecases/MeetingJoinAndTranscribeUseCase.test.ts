@@ -116,7 +116,10 @@ describe('MeetingJoinAndTranscribeUseCase', () => {
       'not-signed-in' as MeetSignInResult,
     );
     const events: string[] = [];
-    const transcript = { writeLine: () => undefined, event: (message: string) => events.push(message) };
+    const transcript = {
+      writeLine: () => undefined,
+      event: (message: string) => events.push(message),
+    };
     const result = await new MeetingJoinAndTranscribeUseCase(
       session,
       credentialRepository,

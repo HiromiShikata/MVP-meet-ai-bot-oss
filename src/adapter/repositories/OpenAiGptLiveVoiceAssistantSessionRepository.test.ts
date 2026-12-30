@@ -1011,9 +1011,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     ['unfinished text', ['started', 'stopped'], 'いいえ'],
     ['no speech events', [], 'はい、録画して大丈夫です'],
     [
-      'only recording refused',
+      'a recording refusal that is still going on',
       ['started', 'stopped'],
-      'いいえ、録画は結構です',
+      'いいえ、録画は結構ですが',
     ],
   ])(
     'waits the full settle delay with %s',
@@ -1168,18 +1168,50 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       const repository = buildRepository(transport);
       await repository.open({ instructions: 'listen' });
       let reply: unknown;
-      void repository.waitForConsentReply(30000).then((value) => (reply = value));
+      void repository
+        .waitForConsentReply(30000)
+        .then((value) => (reply = value));
       transport.handler?.({ type: 'local.input_speech.started' });
-      transport.handler?.({ type: 'session.input_transcript.delta', delta: 'いいえ、録画は結構です。' });
+      transport.handler?.({
+        type: 'session.input_transcript.delta',
+        delta: 'いいえ、録画は結構です。',
+      });
       transport.handler?.({ type: 'local.input_speech.stopped' });
 
       await jest.advanceTimersByTimeAsync(COMPLETE_ANSWER_SETTLE_MS);
 
-      expect(reply).toMatchObject({ reply: 'refused', utterance: 'いいえ、録画は結構です。' });
+      expect(reply).toMatchObject({
+        reply: 'refused',
+        utterance: 'いいえ、録画は結構です。',
+      });
     } finally {
       jest.useRealTimers();
     }
   });
+
+  it.each([
+    { delivery: 'always' as const, sent: 1 },
+    { delivery: 'unless-participant-answers' as const, sent: 0 },
+  ])(
+    'sends speech with delivery $delivery while the participant talks: $sent time(s)',
+    async ({ delivery, sent }) => {
+      jest.useFakeTimers();
+      try {
+        const transport = new FakeTransport();
+        const repository = buildRepository(transport);
+        await repository.open({ instructions: 'listen' });
+        transport.handler?.({ type: 'local.input_speech.started' });
+        const sendEvent = jest.spyOn(transport, 'sendEvent');
+
+        void repository.speak('承知いたしました。', delivery);
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(sendEvent).toHaveBeenCalledTimes(sent);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('uses the complete-answer delay when the decisive transcript arrives after speech stopped', async () => {
     jest.useFakeTimers();

@@ -5,6 +5,7 @@ import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
   VoiceUtterance,
+  VoiceSpeechDelivery,
 } from '../../domain/usecases/adapter-interfaces/VoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 
@@ -84,7 +85,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private outputFrameSpeechId: string | null = null;
   private speechCompletion: (() => void) | null = null;
   private speechCompletionTimer: ReturnType<typeof setTimeout> | null = null;
-  private queuedSpeech: Array<{ text: string; resolve: () => void }> = [];
+  private queuedSpeech: Array<{
+    text: string;
+    delivery: VoiceSpeechDelivery;
+    resolve: () => void;
+  }> = [];
   private lastTranscriptArrivedAfterSpeechStopped = false;
   private replySettledWithoutTranscriptCompletion = false;
   private outputSpeechStartedBeforeTranscript = false;
@@ -178,13 +183,19 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     }
   };
 
-  speak = (text: string): Promise<void> =>
+  speak = (
+    text: string,
+    delivery: VoiceSpeechDelivery = 'always',
+  ): Promise<void> =>
     new Promise<void>((resolve) => {
-      if (this.inputSpeechActive || this.pendingReplies.length > 0) {
+      if (
+        delivery === 'unless-participant-answers' &&
+        this.participantIsAnswering()
+      ) {
         resolve();
         return;
       }
-      this.queuedSpeech.push({ text, resolve });
+      this.queuedSpeech.push({ text, delivery, resolve });
       void this.startNextSpeech();
     });
 
@@ -196,6 +207,14 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.speechCompletion !== null) return;
     const request = this.queuedSpeech.shift();
     if (request === undefined) return;
+    if (
+      request.delivery === 'unless-participant-answers' &&
+      this.participantIsAnswering()
+    ) {
+      request.resolve();
+      void this.startNextSpeech();
+      return;
+    }
     this.pendingSpeechText = request.text;
     this.releaseMutedOutputSpeech();
     this.pendingSpeechVersion += 1;
@@ -214,6 +233,9 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       }
     }, 10000);
   };
+
+  private participantIsAnswering = (): boolean =>
+    this.inputSpeechActive || this.pendingReplies.length > 0;
 
   waitForConsentReply = (
     timeoutMs: number,
@@ -333,7 +355,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.closed) return;
     if (event.type === 'local.input_speech.started') {
       this.inputSpeechActive = true;
-      for (const queued of this.queuedSpeech.splice(0)) queued.resolve();
+      this.queuedSpeech = this.queuedSpeech.filter((queued) => {
+        if (queued.delivery === 'always') return true;
+        queued.resolve();
+        return false;
+      });
       this.inputSpeechStoppedAtMs = null;
       this.inputSpeechStartedAtMs = null;
       this.inputSpeechId = null;
@@ -556,17 +582,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       (classifiedAnswer.recording === 'refused' &&
         classifiedAnswer.transcription === 'refused') ||
       /次の議題|次に進|次へ|次の話題|次の項目/.test(this.transcriptBuffer);
-    const partialConsentRefusal =
-      classifiedAnswer.recording === 'refused' &&
-      classifiedAnswer.transcription === 'unclear';
     let delay = TRANSCRIPT_SETTLE_MS;
     if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
     else if (
       this.inputSpeechStoppedAtMs !== null &&
       (decisive || finished) &&
-      (this.inputSpeechStoppedAtMs === null ||
-        !partialConsentRefusal ||
-        this.lastTranscriptArrivedAfterSpeechStopped) &&
       this.lastInputTranscriptAtMs !== null
     ) {
       const elapsed =

@@ -284,7 +284,11 @@ class FakePage {
   goto = async (url: string, options?: unknown): Promise<void> => {
     this.state.gotoOptions = options;
     if (!this.state.url.startsWith('https://myaccount.google.com/')) {
-      this.state.url = this.state.gotoResultUrl ?? url;
+      const signedOutUrl =
+        url === 'https://myaccount.google.com/'
+          ? 'https://www.google.com/account/about/'
+          : url;
+      this.state.url = this.state.gotoResultUrl ?? signedOutUrl;
     }
   };
 
@@ -2473,8 +2477,16 @@ describe('CDP tab launch and sign-in navigation contract', () => {
       tryAnotherWaySelected: false,
       authenticatorSelected: false,
     };
-    const repository = createRepository(new FakePage(state), { generate: () => '654321' });
-    await expect(repository.signInIfNeeded({ email: 'account@example.com', password: 'password', totpSecret: null })).resolves.toBe('already-signed-in');
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: 'password',
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
     expect(state.emailFilled).toBeNull();
   });
 

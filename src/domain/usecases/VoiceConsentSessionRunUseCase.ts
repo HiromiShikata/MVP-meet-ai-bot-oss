@@ -357,8 +357,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       if (state.phase === 'asking') {
         await this.options.session.speak(
           'すみません、もう一度お伺いしてもよろしいでしょうか？',
+          'unless-participant-answers',
         );
-        await this.options.session.speak(text);
+        await this.options.session.speak(text, 'unless-participant-answers');
       }
     }
     if (state.phase === 'granted') return 'ok';
