@@ -782,6 +782,51 @@ describe('one line per spoken utterance under unreliable voice detection', () =>
     ).toEqual([reAsk, start]);
   });
 
+  const agenda = '次の議題は、来月の定例日程です。';
+
+  it.each([
+    {
+      name: 'a word added at the start',
+      spoken: ['はい、', '次の議題は、', '来月の定例日程', 'です。'],
+    },
+    {
+      name: 'a word added at the end',
+      spoken: ['次の議題は、', '来月の定例日程です', 'よね。'],
+    },
+    {
+      name: 'a slightly shorter reading',
+      spoken: ['次の議題は、', '来月の定例', 'です。'],
+    },
+  ])('keeps one sentence on one line with $name', async ({ spoken }) => {
+    expect(
+      await replay([{ at: 0, instruction: agenda }, ...deltas(1000, spoken)]),
+    ).toEqual([spoken.join('')]);
+  });
+
+  it.each([
+    {
+      name: 'a word added to the first',
+      first: ['はい、', 'こんにちは。', '本日の進行を担当します', 'よ。'],
+    },
+    {
+      name: 'the last period of the first left out',
+      first: ['こんにちは。', '本日の進行を担当します'],
+    },
+    {
+      name: 'the first read slightly shorter',
+      first: ['こんにちは。', '本日の進行役です。'],
+    },
+  ])('gives two instructions two lines with $name', async ({ first }) => {
+    expect(
+      await replay([
+        { at: 0, instruction: greeting },
+        ...deltas(1000, first),
+        { at: 1300, instruction: question },
+        ...deltas(2000, [question]),
+      ]),
+    ).toEqual([first.join(''), question]);
+  });
+
   it('writes the same lines wherever voice events are inserted, delayed or missing', async () => {
     let state = 1;
     const random = (limit: number): number => {
