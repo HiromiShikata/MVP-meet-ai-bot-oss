@@ -144,30 +144,35 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     await greetingSpeech;
     if (recording === 'ok') {
       if (this.mustStop()) return this.finishNotGranted();
+      let acknowledgement: Promise<void> | null = null;
       try {
         await this.options.conversationRecorder?.clearCaption?.();
         this.recordingStartedAtMs = this.options.now();
         const recordingStart =
           this.options.recorder?.start() ?? Promise.resolve();
-        let recordingStartFailed = false;
-        void recordingStart.catch(() => {
-          recordingStartFailed = true;
-        });
-        queueMicrotask(() => {
-          if (!recordingStartFailed)
-            void this.options.session.speak(
-              'ありがとうございます。では開始させていただきます。',
-            );
-        });
+        const failedAtOnce = await Promise.race([
+          recordingStart.then(
+            () => false,
+            () => true,
+          ),
+          new Promise<boolean>((resolve) => setTimeout(resolve, 0, false)),
+        ]);
+        if (!failedAtOnce)
+          acknowledgement = this.options.session.speak(
+            'ありがとうございます。では開始させていただきます。',
+          );
         await recordingStart;
         this.options.conversationRecorder?.noteRecordingStarted(
           this.options.recorder?.recordingOriginAtMs?.() ??
             this.recordingStartedAtMs,
         );
+        await acknowledgement;
       } catch (error) {
         this.options.log(`Recording start failed: ${String(error)}`);
         await this.options.session.speak(
-          'ありがとうございます。では文字起こしだけ開始させていただきます。',
+          acknowledgement === null
+            ? 'ありがとうございます。では文字起こしだけ開始させていただきます。'
+            : '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
         );
         await this.options.conversationRecorder?.grantConsent();
         this.consentActive = true;

@@ -19,8 +19,10 @@ export const timeAnnouncementText = (minutesLeft: number): string =>
 export const isSpeechQuiet = (input: {
   nowMs: number;
   lastSpeechActivityAtMs: number;
+  quietMs?: number;
 }): boolean =>
-  input.nowMs - input.lastSpeechActivityAtMs >= FACILITATION_QUIET_MS;
+  input.nowMs - input.lastSpeechActivityAtMs >=
+  (input.quietMs ?? FACILITATION_QUIET_MS);
 
 type QueuedLine = { text: string; waitsForOwedAnswer: boolean };
 
@@ -152,6 +154,7 @@ export class FacilitationRunUseCase {
   private isParticipantHoldingFloor = (
     nowMs: number,
     waitingSinceMs: number,
+    quietMs: number,
   ): boolean => {
     const wordlessForMs =
       nowMs - Math.max(this.lastParticipantWordsAtMs, waitingSinceMs);
@@ -161,6 +164,7 @@ export class FacilitationRunUseCase {
       !isSpeechQuiet({
         nowMs,
         lastSpeechActivityAtMs: this.lastSpeechActivityAtMs,
+        quietMs,
       })
     );
   };
@@ -173,20 +177,12 @@ export class FacilitationRunUseCase {
     }
     const waitingSinceMs = (this.queueWaitingSinceMs ??= nowMs);
     if (this.speaking) return;
-    if (!line.waitsForOwedAnswer) {
-      if (
-        this.botVoiceActive ||
-        this.participantSpeechActive ||
-        !this.voiceEndObserved ||
-        nowMs - this.lastSpeechActivityAtMs < REPLY_QUIET_MS
-      )
-        return;
-    } else if (this.botVoiceActive || this.isAnswerOwed(nowMs)) return;
-    if (
-      line.waitsForOwedAnswer &&
-      this.isParticipantHoldingFloor(nowMs, waitingSinceMs)
-    )
-      return;
+    if (this.botVoiceActive) return;
+    if (line.waitsForOwedAnswer && this.isAnswerOwed(nowMs)) return;
+    const quietMs = line.waitsForOwedAnswer
+      ? FACILITATION_QUIET_MS
+      : REPLY_QUIET_MS;
+    if (this.isParticipantHoldingFloor(nowMs, waitingSinceMs, quietMs)) return;
     this.queue.shift();
     if (this.queue.length === 0) this.queueWaitingSinceMs = null;
     const { text } = line;

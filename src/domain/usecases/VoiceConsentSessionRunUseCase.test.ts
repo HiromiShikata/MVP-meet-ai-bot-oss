@@ -1563,6 +1563,22 @@ describe('VoiceConsentSessionRunUseCase departure while waiting for consent', ()
 });
 
 describe('recording acknowledgement timing contract', () => {
+  it('corrects the acknowledgement when recorder.start fails later', async () => {
+    const session = new FakeSession();
+    const useCase = run(session, [], {
+      recorder: {
+        start: () =>
+          new Promise<void>((_resolve, reject) => {
+            setTimeout(() => reject(new Error('start failed')), 20);
+          }),
+      },
+    });
+    await useCase.requestRecordingConsent();
+    expect(session.spoken).toContain(
+      '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
+    );
+  });
+
   it('speaks the acknowledgement before recorder.start resolves', async () => {
     let releaseStart!: () => void;
     const start = new Promise<void>((resolve) => {
@@ -1573,8 +1589,7 @@ describe('recording acknowledgement timing contract', () => {
       recorder: { start: () => start },
     });
     const consent = useCase.requestRecordingConsent();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(session.spoken).toContain(
       'ありがとうございます。では開始させていただきます。',
     );

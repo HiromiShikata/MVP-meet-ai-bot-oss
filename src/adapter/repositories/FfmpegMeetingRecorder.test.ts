@@ -166,8 +166,6 @@ describe('buildFfmpegCaptureArguments', () => {
         '-draw_mouse',
         '0',
         '-copyts',
-        '-avoid_negative_ts',
-        'make_zero',
         '-framerate',
         '15',
         '-video_size',
@@ -192,6 +190,8 @@ describe('buildFfmpegCaptureArguments', () => {
         'aac',
         '-b:a',
         '128k',
+        '-avoid_negative_ts',
+        'make_zero',
         captureFilePath,
       ]);
     },
@@ -361,7 +361,7 @@ describe('FfmpegMeetingRecorder', () => {
       'requestStop',
       'waitForExit:30000',
       'kill',
-      'waitForExit:30000',
+      'waitForExit:10000',
       `fileSize:${mkvPath}`,
     ]);
     expect(host.runCommands).toHaveLength(1);

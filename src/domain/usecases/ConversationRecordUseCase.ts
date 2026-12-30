@@ -224,11 +224,18 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     previous: Utterance,
     startedAtMs: number,
   ): boolean => {
+    if (
+      previous.closed ||
+      previous.voiceStoppedAtMs === null ||
+      startedAtMs - previous.voiceStoppedAtMs > PAUSE_JOIN_MS
+    )
+      return false;
+    const otherRole = previous.speakerRole === 'bot' ? 'participant' : 'bot';
+    const otherStartedAtMs = this.speakers[otherRole].lastVoiceStartedAtMs;
     return (
-      !previous.closed &&
-      previous.voiceStoppedAtMs !== null &&
-      startedAtMs - previous.voiceStoppedAtMs <= PAUSE_JOIN_MS &&
-      true
+      otherStartedAtMs === null ||
+      otherStartedAtMs <= previous.voiceStoppedAtMs ||
+      !SENTENCE_END_PATTERN.test(this.utteranceText(previous))
     );
   };
 
@@ -247,11 +254,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     const stream = speaker.stream;
     const continued =
       stream !== null &&
-      (stream.speechId === speech.speechId || text.startsWith(stream.text)) &&
-      !(
-        stream.utterance.voiceStoppedAtMs !== null &&
-        SENTENCE_END_PATTERN.test(stream.text)
-      )
+      (stream.speechId === speech.speechId || text.startsWith(stream.text))
         ? stream
         : null;
     const utterance =

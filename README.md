@@ -252,6 +252,28 @@ node bin/adapter/entry-points/cli/index.js https://meet.google.com/xxx-xxxx-xxx 
 Put the URL before any flag that has no value (such as `--record`); a token after
 such a flag is read as that flag's value. Alternatively pass the URL with `--url`.
 
+## Using an already running Chrome (`MEET_CHROME_CDP_ENDPOINT`)
+
+By default the bot launches its own Chrome. When `MEET_CHROME_CDP_ENDPOINT` is
+set, it connects to a Chrome that is already running (for example one that is
+already signed in to the bot's Google account) through the Chrome DevTools
+Protocol, opens a new tab for the meeting, and with `--record` records that tab.
+
+```bash
+google-chrome --remote-debugging-port=9222 --user-data-dir=/path/to/profile
+
+MEET_CHROME_CDP_ENDPOINT=http://127.0.0.1:9222 \
+  node bin/adapter/entry-points/cli/index.js https://meet.google.com/xxx-xxxx-xxx --account example-a --record
+```
+
+- The video comes from the bot's tab only. The audio is mixed from the
+  `meet_mic.monitor` and `meet_speaker.monitor` PulseAudio/PipeWire sources, so
+  these virtual devices must exist and the Chrome must use them.
+- At the end of the run the bot closes only the tab it opened. It never closes
+  the browser or its other tabs.
+- The DevTools endpoint gives full control of that Chrome. Keep it bound to
+  localhost.
+
 ## Requirements
 
 - Node.js >= 18.
@@ -402,7 +424,3 @@ vectors, the credential resolver (full / email-only / missing store, and
 environment override), the append-only transcript sink, the recording join rule,
 the recording stop rule, the participant-text parsers, the ffmpeg recorder
 (against a fake process host), and the `--record` option parsing.
-
-MEET_CHROME_CDP_ENDPOINT
-
-When set, the bot connects to the running Chrome DevTools endpoint, opens a new tab for the meeting, and records that tab. When unset, it launches Chrome itself.
