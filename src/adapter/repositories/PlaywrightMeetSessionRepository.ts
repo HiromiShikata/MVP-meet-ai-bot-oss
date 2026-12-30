@@ -106,6 +106,7 @@ export class PlaywrightMeetSessionRepository
       this.context = this.browser.contexts()[0];
       if (!this.context)
         throw new Error('Connected Chrome has no browser context');
+      this.connectedOverCdp = true;
       if (this.page && !this.page.isClosed?.()) return;
       const browserSession = await this.browser.newBrowserCDPSession();
       const { targetId } = await browserSession.send('Target.createTarget', {
@@ -135,7 +136,6 @@ export class PlaywrightMeetSessionRepository
         throw new Error(`Created Chrome target was not found: ${targetId}`);
       this.page = meetingPage;
       await this.installAudioRouting(meetingPage);
-      this.connectedOverCdp = true;
       return;
     }
     const removedLocks = releaseStaleChromeProfileLocks(profileDir);
