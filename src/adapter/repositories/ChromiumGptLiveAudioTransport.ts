@@ -68,6 +68,7 @@ type LiveWindow = Window &
     receiveLiveEvent: (event: object) => Promise<void>;
     stopInputSpeechPolling: () => void;
     stopOutputSpeechPolling: () => void;
+    setOutputMuted: (muted: boolean) => void;
     stopInboundAudioStatisticsPolling: () => void;
   };
 
@@ -79,6 +80,14 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
   private connectedAtMs: number | null = null;
   private reportedSeconds: number | null = null;
   private billedBeforeConnectionSeconds = 0;
+  private outputMuted = false;
+
+  setOutputMuted = (muted: boolean): void => {
+    this.outputMuted = muted;
+    void this.page?.evaluate((value) => {
+      (window as LiveWindow).setOutputMuted(value);
+    }, muted);
+  };
 
   constructor(
     readonly options: {
@@ -123,6 +132,7 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
         outputSinkName,
         inputSpeechRmsThreshold,
         inputSpeechStopSilenceMs,
+        outputMuted,
       }) => {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const input = devices.find(
@@ -136,6 +146,7 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
         if (!input || !output)
           throw new Error('Virtual voice devices unavailable');
         const audio = document.createElement('audio');
+        audio.muted = outputMuted;
         document.body.append(audio);
         await audio.setSinkId(output.deviceId);
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -284,6 +295,9 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
           outputSpeechSource = null;
           void outputSpeechContext.close();
         };
+        bridge.setOutputMuted = (muted) => {
+          audio.muted = muted;
+        };
         bridge.stopInboundAudioStatisticsPolling = () => {
           inboundAudioStatisticsPolling = false;
           if (inboundAudioStatisticsTimer !== null) {
@@ -366,6 +380,7 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
         outputSinkName: this.options.outputSinkName,
         inputSpeechRmsThreshold: INPUT_SPEECH_RMS_THRESHOLD,
         inputSpeechStopSilenceMs: INPUT_SPEECH_STOP_SILENCE_MS,
+        outputMuted: this.outputMuted,
       },
     );
     this.page = page;

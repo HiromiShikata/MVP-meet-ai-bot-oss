@@ -421,7 +421,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
   private writeEntry = (entry: ConversationLogEntry): void => {
     if (this.discarded) return;
     const text = this.normalizeJapaneseSpacing(
-      entry.text.trim().replace(/^\p{P}+/u, ''),
+      entry.text
+        .trim()
+        .replace(/^\p{P}+/u, '')
+        .trim(),
     );
     if (text === '') return;
     if (this.consentGranted) this.queueAppend({ ...entry, text });
