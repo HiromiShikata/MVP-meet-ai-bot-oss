@@ -18,25 +18,28 @@
     "node": ">=18"
   },
   "dependencies": {
-    "playwright": "^1.66.0"
+    "playwright": "^1.66.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
-    "@typescript/native": "npm:typescript@7.0.2",
+    "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "globals": "^17.15.0",
-    "ignore": "7.0.17",
+    "globals": "^17.15.1",
+    "ignore": "7.0.18",
     "jest": "^30.5.2",
-    "prettier": "^3.10.2",
-    "ts-jest": "^29.4.15",
+    "prettier": "^3.10.3",
+    "ts-jest": "^29.4.16",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.79.0"
   },
   "overrides": {
-    "glob": "15.0.3",
-    "minimatch": "11.0.13"
+    "glob": "15.0.20",
+    "minimatch": "11.0.31",
+    "path-scurry": "4.1.8",
+    "ts-api-utils": "2.5.1",
+    "@isaacs/nonrecursive-glob-match": "1.1.14"
   }
 }
