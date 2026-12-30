@@ -11,13 +11,17 @@ export const buildTabRecordingMuxArguments = (input: {
   audioOffsetMs?: number;
 }): string[] => [
   '-y',
+  ...(input.audioOffsetMs !== undefined && input.audioOffsetMs < 0
+    ? ['-itsoffset', String(-input.audioOffsetMs / 1000)]
+    : []),
   '-i',
   input.videoInputPath,
   ...(input.audioOffsetMs === undefined || input.audioOffsetMs === 0
     ? []
     : [
-        input.audioOffsetMs > 0 ? '-itsoffset' : '-ss',
-        String(Math.abs(input.audioOffsetMs) / 1000),
+        ...(input.audioOffsetMs > 0
+          ? ['-itsoffset', String(input.audioOffsetMs / 1000)]
+          : []),
       ]),
   '-i',
   input.audioInputPath,
@@ -412,7 +416,10 @@ export class CdpTabMeetingRecorder implements MeetingRecorder {
     if (failure) throw failure;
   };
 
-  recordingOriginAtMs = (): number | null => this.firstVideoFrameAtMs;
+  recordingOriginAtMs = (): number | null =>
+    this.firstVideoFrameAtMs !== null && this.firstAudioSampleAtMs !== null
+      ? Math.min(this.firstVideoFrameAtMs, this.firstAudioSampleAtMs)
+      : this.firstVideoFrameAtMs;
 
   discard = async (): Promise<void> => {
     this.discarding = true;
