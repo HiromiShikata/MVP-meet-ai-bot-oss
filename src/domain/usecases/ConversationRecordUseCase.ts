@@ -78,6 +78,7 @@ const countLetters = (text: string): number =>
 const SENTENCE_END_PATTERN = /[。．！？!?]$/u;
 const PARTICIPANT_SENTENCE_END_PATTERN =
   /(?:[。．！？!?]|(?:です|ます|ません|でしょう)か?|ください)$/u;
+const SENTENCE_CONTINUATION_PATTERN = /^(?:よ(?!ろ)|ね|か|が|の|け)/u;
 const JAPANESE_PUNCTUATION_SPACING_PATTERN =
   /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])\s+([\p{P}])/gu;
 const PUNCTUATION_JAPANESE_SPACING_PATTERN =
@@ -266,11 +267,15 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     const touched = new Set<Utterance>();
     let utterance = speaker.latest;
     let part = continued?.part;
-    for (const character of added) {
+    for (const [index, character] of Array.from(added).entries()) {
       if (
         utterance === null ||
         utterance.written ||
-        (countLetters(character) > 0 && this.startsNewBotLine(utterance))
+        (countLetters(character) > 0 &&
+          this.startsNewBotLine(
+            utterance,
+            Array.from(added).slice(index).join(''),
+          ))
       ) {
         utterance = this.openUtterance(
           'bot',
@@ -304,24 +309,30 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     return [...touched];
   };
 
-  private startsNewBotLine = (utterance: Utterance): boolean => {
-    if (utterance.instructedLetterCount !== null)
-      return this.isFinished(utterance);
+  private startsNewBotLine = (
+    utterance: Utterance,
+    followingText: string,
+  ): boolean => {
+    const followed =
+      this.instructedLetterCounts.length > 0 || this.participantInterrupted;
+    const punctuated = SENTENCE_END_PATTERN.test(this.utteranceText(utterance));
+    if (utterance.instructedLetterCount === null) return followed && punctuated;
+    if (punctuated)
+      return this.participantInterrupted || this.isFinished(utterance);
     return (
-      (this.instructedLetterCounts.length > 0 || this.participantInterrupted) &&
-      this.isFinished(utterance)
+      followed &&
+      this.isFinished(utterance) &&
+      !SENTENCE_CONTINUATION_PATTERN.test(followingText)
     );
   };
 
   private isFinished = (utterance: Utterance): boolean => {
     const text = this.utteranceText(utterance);
-    const sentenceEnded = SENTENCE_END_PATTERN.test(text);
     const expected = utterance.instructedLetterCount;
-    if (expected === null) return sentenceEnded;
-    const spoken = countLetters(text);
+    if (expected === null) return SENTENCE_END_PATTERN.test(text);
     return (
-      spoken >= expected ||
-      (sentenceEnded && spoken >= expected * INSTRUCTED_SENTENCE_END_RATIO)
+      PARTICIPANT_SENTENCE_END_PATTERN.test(text) &&
+      countLetters(text) >= expected * INSTRUCTED_SENTENCE_END_RATIO
     );
   };
 
@@ -334,7 +345,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     const speaker = this.speakers.participant;
     const text = speech.text.trim();
     const bot = this.speakers.bot.latest;
-    if (bot !== null && SENTENCE_END_PATTERN.test(this.utteranceText(bot)))
+    if (
+      bot !== null &&
+      PARTICIPANT_SENTENCE_END_PATTERN.test(this.utteranceText(bot))
+    )
       this.participantInterrupted = true;
     const resumed =
       continued !== null &&
