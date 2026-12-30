@@ -136,6 +136,23 @@ const readToneOnsetMs = (inputPath: string): number => {
   return Number(match?.[1]) * 1000;
 };
 
+const readToneEndMs = (inputPath: string): number => {
+  const result = runCommand('ffmpeg', [
+    '-i',
+    inputPath,
+    '-af',
+    'silencedetect=noise=-35dB:d=0.1',
+    '-f',
+    'null',
+    '-',
+  ]);
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  const matches = [...result.stderr.matchAll(/silence_start:\s*(\d+(?:\.\d+)?)/g)];
+  expect(matches.length).toBeGreaterThan(0);
+  return Number(matches[matches.length - 1][1]) * 1000;
+};
+
 const makeRawTone = (frequency: number, durationMs: number): Buffer => {
   const sampleCount = Math.floor((48000 * durationMs) / 1000);
   const samples = Buffer.alloc(sampleCount * 2);
@@ -556,11 +573,61 @@ describe('CdpTabMeetingRecorder mux alignment', () => {
         expect(mux.status).toBe(0);
         const flashPositionMs = readFlashPositionMs(outputFilePath);
         const toneOnsetMs = readToneOnsetMs(outputFilePath);
-        expect(Math.abs(flashPositionMs - 1000)).toBeLessThanOrEqual(200);
-        expect(Math.abs(toneOnsetMs - 1000)).toBeLessThanOrEqual(200);
+        const expectedPositionMs = audioOffsetMs < 0 ? 1600 : 1000;
+        expect(Math.abs(flashPositionMs - expectedPositionMs)).toBeLessThanOrEqual(200);
+        expect(Math.abs(toneOnsetMs - expectedPositionMs)).toBeLessThanOrEqual(200);
+        if (audioOffsetMs < 0)
+          expect(Math.abs(readToneEndMs(outputFilePath) - 2600)).toBeLessThanOrEqual(200);
       } finally {
         await fsPromises.rm(directory, { recursive: true, force: true });
       }
     },
   );
+
+  it('keeps a tone that occurs before the first video frame', async () => {
+    const directory = await mkdtemp(join(process.cwd(), '.mux-alignment-'));
+    const videoInputPath = join(directory, 'video.mkv');
+    const audioInputPath = join(directory, 'audio.webm');
+    const outputFilePath = join(directory, 'output.mp4');
+    try {
+      const video = runCommand('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        "color=c=black:s=320x240:r=25:d=3,drawbox=x=0:y=0:w=320:h=240:color=red:t=fill:enable='between(t,1,1.08)'",
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        videoInputPath,
+      ]);
+      const audio = runCommand('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=880:sample_rate=48000:duration=0.5',
+        '-c:a',
+        'libopus',
+        audioInputPath,
+      ]);
+      expect(video.status).toBe(0);
+      expect(audio.status).toBe(0);
+      const mux = runCommand(
+        'ffmpeg',
+        buildTabRecordingMuxArguments({
+          videoInputPath,
+          audioInputPath,
+          outputFilePath,
+          audioOffsetMs: -600,
+        }),
+      );
+      expect(mux.status).toBe(0);
+      expect(measureBand(outputFilePath, 880)).toBeGreaterThan(-40);
+      expect(readToneEndMs(outputFilePath)).toBeGreaterThanOrEqual(400);
+    } finally {
+      await fsPromises.rm(directory, { recursive: true, force: true });
+    }
+  });
 });

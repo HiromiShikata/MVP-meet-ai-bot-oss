@@ -117,11 +117,11 @@ describe('CdpTabMeetingRecorder video capture', () => {
 
 describe('CdpTabMeetingRecorder capture origins', () => {
   it.each([
-    [-600, '-ss'],
-    [600, '-itsoffset'],
+    [-600, ['-itsoffset', '0.6']],
+    [600, ['-itsoffset', '0.6']],
   ])(
     'muxes the audio against the first video frame for %d ms capture skew',
-    async (audioOffsetMs, audioInputOption) => {
+    async (audioOffsetMs, expectedAudioInputOption) => {
       jest.useFakeTimers({ now: 10000 });
       jest.spyOn(fsPromises, 'unlink').mockResolvedValue(undefined);
       const video = new FakeChildProcess();
@@ -156,15 +156,32 @@ describe('CdpTabMeetingRecorder capture origins', () => {
       });
       jest.setSystemTime(10000 + audioOffsetMs + 100);
       audio.stderr.write('out_time_us=100000\n');
-      expect(recorder.recordingOriginAtMs()).toBe(10000);
+      expect(recorder.recordingOriginAtMs()).toBe(
+        Math.min(10000, 10000 + audioOffsetMs),
+      );
       const stopped = recorder.stop();
       await jest.advanceTimersByTimeAsync(0);
       await stopped;
       expect(muxArguments).toHaveLength(1);
-      expect(muxArguments[0].join(' ')).toContain(
-        `-i /recording/meet-recording.mp4.video.mkv ${audioInputOption} 0.6 -i /recording/meet-recording.mp4.audio.webm`,
+      if (audioOffsetMs < 0) {
+        expect(muxArguments[0].slice(0, 7)).toEqual([
+          '-y',
+          '-itsoffset',
+          '0.6',
+          '-i',
+          '/recording/meet-recording.mp4.video.mkv',
+          '-i',
+          '/recording/meet-recording.mp4.audio.webm',
+        ]);
+        expect(muxArguments[0]).not.toContain('-ss');
+      } else {
+        expect(muxArguments[0]).toEqual(
+          expect.arrayContaining(expectedAudioInputOption),
+        );
+      }
+      expect(recorder.recordingOriginAtMs()).toBe(
+        Math.min(10000, 10000 + audioOffsetMs),
       );
-      expect(recorder.recordingOriginAtMs()).toBe(10000);
     },
   );
 });
