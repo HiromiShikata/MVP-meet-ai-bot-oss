@@ -9,6 +9,7 @@ import { OpenAiGptLiveVoiceAssistantSessionRepository } from './OpenAiGptLiveVoi
 class ReplayTransport implements GptLiveAudioTransport {
   handler: ((event: Record<string, unknown>) => void) | null = null;
   billedSeconds = (): number => 0;
+  setOutputMuted = (): void => undefined;
   createSdpOffer = async (): Promise<string> => 'offer-sdp';
   applySdpAnswer = async (): Promise<void> => {
     this.handler?.({ type: 'session.started' });

@@ -193,6 +193,126 @@ describe('ChromiumGptLiveAudioTransport inbound audio statistics', () => {
     };
   };
 
+  it('applies output muting to the model audio element without disconnecting its analyser', async () => {
+    const audioElements: { muted: boolean; play: () => Promise<void> }[] = [];
+    let outputSources = 0;
+    const audioNode = () => ({
+      port: {},
+      gain: { value: 0 },
+      fftSize: 0,
+      connect: (target: unknown) => target,
+      disconnect: () => undefined,
+      getFloatTimeDomainData: () => undefined,
+    });
+    class FakeAudioContext {
+      destination = {};
+      audioWorklet = { addModule: async () => undefined };
+      createMediaStreamSource = () => {
+        outputSources += 1;
+        return audioNode();
+      };
+      createAnalyser = audioNode;
+      createGain = audioNode;
+      resume = async () => undefined;
+      close = async () => undefined;
+    }
+    class FakePeerConnection {
+      iceGatheringState = 'complete';
+      localDescription: { sdp: string } | null = null;
+      ontrack: ((event: { track: unknown }) => void) | null = null;
+      channel = { readyState: 'open', onopen: undefined };
+      createDataChannel = () => this.channel;
+      addTrack = () => undefined;
+      createOffer = async () => ({ sdp: 'offer-sdp' });
+      setLocalDescription = async () => {
+        this.localDescription = { sdp: 'offer-sdp' };
+      };
+      setRemoteDescription = async () => undefined;
+    }
+    let peer: FakePeerConnection | null = null;
+    const restore = installGlobals({
+      window: globalThis,
+      navigator: {
+        mediaDevices: {
+          enumerateDevices: async () => [
+            { kind: 'audioinput', label: 'input', deviceId: 'in' },
+            { kind: 'audiooutput', label: 'output', deviceId: 'out' },
+          ],
+          getUserMedia: async () => ({
+            getTracks: () => [{}],
+            getAudioTracks: () => [{}],
+          }),
+        },
+      },
+      document: {
+        createElement: () => {
+          const element = {
+            muted: false,
+            setSinkId: async () => undefined,
+            play: async () => undefined,
+          };
+          audioElements.push(element);
+          return element;
+        },
+        body: { append: () => undefined },
+      },
+      AudioContext: FakeAudioContext,
+      AudioWorkletNode: function () {
+        return audioNode();
+      },
+      MediaStream: function () {
+        return {};
+      },
+      RTCPeerConnection: function () {
+        peer = new FakePeerConnection();
+        return peer;
+      },
+      requestAnimationFrame: () => 0,
+    });
+    try {
+      const page = {
+        route: async () => undefined,
+        goto: async () => undefined,
+        exposeFunction: async (name: string, handler: unknown) => {
+          Object.defineProperty(globalThis, name, {
+            configurable: true,
+            writable: true,
+            value: handler,
+          });
+        },
+        evaluate: async (
+          script: (argument: unknown) => unknown,
+          argument: unknown,
+        ) => script(argument),
+        on: () => undefined,
+        isClosed: () => false,
+      };
+      const transport = new ChromiumGptLiveAudioTransport({
+        inputSourceName: 'input',
+        outputSinkName: 'output',
+        launchBrowser: async () =>
+          ({
+            newPage: async () => page,
+            close: async () => undefined,
+          }) as unknown as Browser,
+        now: () => 0,
+      });
+      await transport.createSdpOffer();
+      const setOutputMuted = (
+        transport as unknown as { setOutputMuted: (muted: boolean) => void }
+      ).setOutputMuted;
+      setOutputMuted.call(transport, true);
+      (peer as unknown as FakePeerConnection).ontrack?.({ track: {} });
+
+      expect(audioElements[0].muted).toBe(true);
+      expect(outputSources).toBe(2);
+      setOutputMuted.call(transport, false);
+      expect(audioElements[0].muted).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
   it('reports the inbound audio statistics once a second until closed', async () => {
     const report = new Map<string, Record<string, unknown>>([
       ['out', { type: 'outbound-rtp', kind: 'audio', packetsLost: 99 }],

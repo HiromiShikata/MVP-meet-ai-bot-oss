@@ -306,6 +306,32 @@ describe('ConversationRecordUseCase', () => {
     ]);
   });
 
+  it('trims whitespace exposed after removing leading punctuation from a transcript line', async () => {
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: null,
+      sessionEventLog: null,
+      botSpeakerName: 'Facilitator Bot',
+      now: () => 2000,
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest Taro'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech(
+      participantSpeech({ text: '。 次の議題に進みましょう' }),
+    );
+
+    await recorder.flush();
+
+    expect(repository.entries).toEqual([
+      expect.objectContaining({ text: '次の議題に進みましょう' }),
+    ]);
+  });
+
   it('clears the caption on request after the earlier captions', async () => {
     const screen = new FakeScreen();
     const recorder = new ConversationRecordUseCase({
