@@ -67,13 +67,73 @@ describe('buildFacilitatorInstructions', () => {
       'on the hour',
       Date.UTC(2026, 11, 28, 19, 0),
       Date.UTC(2026, 11, 28, 21, 0, 28),
-      '会議の開始時刻は2026年12月29日4時、終了時刻は2026年12月29日6時です。',
+      '会議の開始時刻は2026年12月29日午前4時、終了時刻は2026年12月29日午前6時です。',
     ],
     [
       'between hours',
       Date.UTC(2026, 11, 28, 19, 5),
       Date.UTC(2026, 11, 28, 21, 30, 28),
-      '会議の開始時刻は2026年12月29日4時5分、終了時刻は2026年12月29日6時30分です。',
+      '会議の開始時刻は2026年12月29日午前4時5分、終了時刻は2026年12月29日午前6時30分です。',
+    ],
+    [
+      'midnight',
+      Date.UTC(2026, 11, 28, 15, 0),
+      Date.UTC(2026, 11, 28, 15, 0),
+      '会議の開始時刻は2026年12月29日午前0時、終了時刻は2026年12月29日午前0時です。',
+    ],
+    [
+      'midnight thirty',
+      Date.UTC(2026, 11, 28, 15, 30),
+      Date.UTC(2026, 11, 28, 15, 30),
+      '会議の開始時刻は2026年12月29日午前0時30分、終了時刻は2026年12月29日午前0時30分です。',
+    ],
+    [
+      'morning nine',
+      Date.UTC(2026, 11, 28, 0, 0),
+      Date.UTC(2026, 11, 28, 0, 0),
+      '会議の開始時刻は2026年12月28日午前9時、終了時刻は2026年12月28日午前9時です。',
+    ],
+    [
+      'morning nine thirty',
+      Date.UTC(2026, 11, 28, 0, 30),
+      Date.UTC(2026, 11, 28, 0, 30),
+      '会議の開始時刻は2026年12月28日午前9時30分、終了時刻は2026年12月28日午前9時30分です。',
+    ],
+    [
+      'morning eleven fifty-nine',
+      Date.UTC(2026, 11, 28, 2, 59),
+      Date.UTC(2026, 11, 28, 2, 59),
+      '会議の開始時刻は2026年12月28日午前11時59分、終了時刻は2026年12月28日午前11時59分です。',
+    ],
+    [
+      'noon',
+      Date.UTC(2026, 11, 28, 3, 0),
+      Date.UTC(2026, 11, 28, 3, 0),
+      '会議の開始時刻は2026年12月28日正午、終了時刻は2026年12月28日正午です。',
+    ],
+    [
+      'afternoon zero thirty',
+      Date.UTC(2026, 11, 28, 3, 30),
+      Date.UTC(2026, 11, 28, 3, 30),
+      '会議の開始時刻は2026年12月28日午後0時30分、終了時刻は2026年12月28日午後0時30分です。',
+    ],
+    [
+      'afternoon three',
+      Date.UTC(2026, 11, 28, 6, 0),
+      Date.UTC(2026, 11, 28, 6, 0),
+      '会議の開始時刻は2026年12月28日午後3時、終了時刻は2026年12月28日午後3時です。',
+    ],
+    [
+      'afternoon three thirty',
+      Date.UTC(2026, 11, 28, 6, 30),
+      Date.UTC(2026, 11, 28, 6, 30),
+      '会議の開始時刻は2026年12月28日午後3時30分、終了時刻は2026年12月28日午後3時30分です。',
+    ],
+    [
+      'afternoon eleven fifty-nine',
+      Date.UTC(2026, 11, 28, 14, 59),
+      Date.UTC(2026, 11, 28, 14, 59),
+      '会議の開始時刻は2026年12月28日午後11時59分、終了時刻は2026年12月28日午後11時59分です。',
     ],
   ])(
     'gives the voice API Japan-time start and end times %s',
@@ -85,6 +145,26 @@ describe('buildFacilitatorInstructions', () => {
       });
 
       expect(instructions).toContain(expected);
+    },
+  );
+
+  it.each([
+    [
+      'with configuration',
+      config,
+      '会議の開始時刻は1970年1月1日午前9時、終了時刻は1970年1月1日午前9時です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。',
+    ],
+    ['without configuration', null, null],
+  ])(
+    'states the complete period when answering a time question %s',
+    (_label, input, expected) => {
+      const instructions = buildFacilitatorInstructions(input);
+
+      if (expected) {
+        expect(instructions).toContain(expected);
+      } else {
+        expect(instructions).not.toContain('時刻を答えるときは');
+      }
     },
   );
 });
