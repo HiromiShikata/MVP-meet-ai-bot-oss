@@ -44,6 +44,7 @@ type FakePageState = {
   waitForTimeoutCalls?: number[];
   emailVisible?: boolean;
   slowRedirectAfterMs?: number;
+  gotoResultUrl?: string;
   waitedForTimeoutMs?: number;
   gotoOptions?: unknown;
   closeCalls?: number;
@@ -283,7 +284,7 @@ class FakePage {
   goto = async (url: string, options?: unknown): Promise<void> => {
     this.state.gotoOptions = options;
     if (!this.state.url.startsWith('https://myaccount.google.com/')) {
-      this.state.url = url;
+      this.state.url = this.state.gotoResultUrl ?? url;
     }
   };
 
@@ -2405,7 +2406,7 @@ describe('PlaywrightMeetSessionRepository admission', () => {
 });
 
 describe('CDP tab launch and sign-in navigation contract', () => {
-  it('uses commit navigation for sign-in readiness', async () => {
+  it('uses load navigation for sign-in readiness', async () => {
     const state: FakePageState = {
       url: 'https://myaccount.google.com/',
       emailFilled: null,
@@ -2423,7 +2424,58 @@ describe('CDP tab launch and sign-in navigation contract', () => {
       password: null,
       totpSecret: null,
     });
-    expect(state.gotoOptions).toEqual({ waitUntil: 'commit', timeout: 60000 });
+    expect(state.gotoOptions).toEqual({ waitUntil: 'load', timeout: 60000 });
+  });
+
+  it('does not type credentials into attached Chrome when the settled account URL is signed out', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://www.google.com/account/about/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      emailVisible: true,
+    };
+    const events: string[] = [];
+    const repository = createRepository(
+      new FakePage(state),
+      { generate: () => '654321' },
+      { writeLine: () => undefined, event: (message) => events.push(message) },
+      undefined,
+      { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+    );
+
+    const result = await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: 'password',
+      totpSecret: 'totp-secret',
+    });
+
+    expect(String(result)).toBe('not-signed-in');
+    expect(state.emailFilled).toBeNull();
+    expect(state.passwordFilled).toBeNull();
+    expect(events.join('\n')).toContain('not signed in');
+  });
+
+  it('keeps the launched-Chrome credential flow after a signed-in account redirect', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://myaccount.google.com/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const repository = createRepository(new FakePage(state), { generate: () => '654321' });
+    await expect(repository.signInIfNeeded({ email: 'account@example.com', password: 'password', totpSecret: null })).resolves.toBe('already-signed-in');
+    expect(state.emailFilled).toBeNull();
   });
 
   it('waits through a slow signed-in redirect before filling the email field', async () => {

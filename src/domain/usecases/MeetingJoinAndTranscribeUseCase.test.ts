@@ -20,6 +20,7 @@ class FakeMeetSessionRepository implements MeetSessionRepository {
   joinViaLoneCount = 0;
   joinViaPlainButtonCount = 0;
   joinViaAskToJoinCount = 0;
+  gotoPreJoinCount = 0;
   callOrder: string[] = [];
   disableMicAndCameraCount = 0;
   disableCameraCount = 0;
@@ -33,7 +34,9 @@ class FakeMeetSessionRepository implements MeetSessionRepository {
   launch = async (): Promise<void> => undefined;
   countOtherParticipants = async (): Promise<number | null> => null;
   signInIfNeeded = async (): Promise<MeetSignInResult> => this.signInResult;
-  gotoPreJoin = async (): Promise<void> => undefined;
+  gotoPreJoin = async (): Promise<void> => {
+    this.gotoPreJoinCount += 1;
+  };
   disableMicAndCamera = async (): Promise<void> => {
     this.disableMicAndCameraCount += 1;
   };
@@ -101,6 +104,31 @@ const configWith = (requireExistingDevice: boolean): MeetingSessionConfig => ({
 });
 
 describe('MeetingJoinAndTranscribeUseCase', () => {
+  it('stops with not-signed-in before navigating to the pre-join page', async () => {
+    const session = new FakeMeetSessionRepository(
+      {
+        existingDeviceJoinAvailable: false,
+        loneJoinAvailable: false,
+        plainJoinAvailable: false,
+        askToJoinAvailable: false,
+        otherParticipantCount: null,
+      },
+      'not-signed-in' as MeetSignInResult,
+    );
+    const events: string[] = [];
+    const transcript = { writeLine: () => undefined, event: (message: string) => events.push(message) };
+    const result = await new MeetingJoinAndTranscribeUseCase(
+      session,
+      credentialRepository,
+      transcript,
+      new MeetJoinDecideUseCase(),
+      null,
+    ).run({ config: configWith(true) });
+
+    expect(String(result.outcome)).toBe('not-signed-in');
+    expect(session.gotoPreJoinCount).toBe(0);
+    expect(events.join('\n')).toContain('not signed in');
+  });
   it('speaks the greeting and consent question before a caption setup that never resolves', async () => {
     const session = new FakeMeetSessionRepository({
       existingDeviceJoinAvailable: false,

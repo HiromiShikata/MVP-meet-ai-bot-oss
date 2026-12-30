@@ -1161,6 +1161,26 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     }
   });
 
+  it('settles a clear recording refusal within the complete-answer delay', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      let reply: unknown;
+      void repository.waitForConsentReply(30000).then((value) => (reply = value));
+      transport.handler?.({ type: 'local.input_speech.started' });
+      transport.handler?.({ type: 'session.input_transcript.delta', delta: 'いいえ、録画は結構です。' });
+      transport.handler?.({ type: 'local.input_speech.stopped' });
+
+      await jest.advanceTimersByTimeAsync(COMPLETE_ANSWER_SETTLE_MS);
+
+      expect(reply).toMatchObject({ reply: 'refused', utterance: 'いいえ、録画は結構です。' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('uses the complete-answer delay when the decisive transcript arrives after speech stopped', async () => {
     jest.useFakeTimers();
     try {

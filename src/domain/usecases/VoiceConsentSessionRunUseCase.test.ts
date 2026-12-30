@@ -549,6 +549,31 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
     ]);
   });
 
+  it('does not send a queued repeat question after an answer arrives during the retry apology', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'unclear', utterance: 'ええと', atMs: 1100 },
+    ];
+    session.onSpeak = (text) => {
+      if (text === 'すみません、もう一度お伺いしてもよろしいでしょうか？') {
+        session.replies.unshift({
+          reply: 'ok',
+          utterance: 'はい、録画して大丈夫です',
+          atMs: 1200,
+        });
+      }
+    };
+
+    await expect(
+      run(session, [], { captions: [guestAnswerCaption] }).requestRecordingConsent(),
+    ).resolves.toBe('granted');
+    expect(session.spoken).toEqual([
+      RECORDING_CONSENT_QUESTION,
+      'すみません、もう一度お伺いしてもよろしいでしょうか？',
+      'ありがとうございます。では開始させていただきます。',
+    ]);
+  });
+
   it('gives the facilitator name and robot identity from the configuration', async () => {
     const session = new FakeSession();
     const useCase = new VoiceConsentSessionRunUseCase({
