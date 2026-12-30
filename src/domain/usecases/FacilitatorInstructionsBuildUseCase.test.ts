@@ -62,18 +62,31 @@ describe('buildFacilitatorInstructions', () => {
     expect(instructions).toContain('相づちを言わない');
   });
 
-  it('gives the voice API Japan-time hours and minutes without seconds', () => {
-    const instructions = buildFacilitatorInstructions({
-      ...config,
-      meetingStartAtMs: Date.UTC(2026, 11, 28, 19, 0),
-      meetingEndAtMs: Date.UTC(2026, 11, 28, 21, 15, 28),
-    });
+  it.each([
+    [
+      'on the hour',
+      Date.UTC(2026, 11, 28, 19, 0),
+      Date.UTC(2026, 11, 28, 21, 0, 28),
+      '会議の開始時刻は2026年12月29日4時、終了時刻は2026年12月29日6時です。',
+    ],
+    [
+      'between hours',
+      Date.UTC(2026, 11, 28, 19, 5),
+      Date.UTC(2026, 11, 28, 21, 30, 28),
+      '会議の開始時刻は2026年12月29日4時5分、終了時刻は2026年12月29日6時30分です。',
+    ],
+  ])(
+    'gives the voice API Japan-time start and end times %s',
+    (_label, meetingStartAtMs, meetingEndAtMs, expected) => {
+      const instructions = buildFacilitatorInstructions({
+        ...config,
+        meetingStartAtMs,
+        meetingEndAtMs,
+      });
 
-    expect(instructions).toContain('4時0分');
-    expect(instructions).toContain('6時15分');
-    expect(instructions).not.toContain('19:00:00');
-    expect(instructions).not.toContain('21:15:28');
-  });
+      expect(instructions).toContain(expected);
+    },
+  );
 });
 
 describe('quiet voice instruction', () => {
