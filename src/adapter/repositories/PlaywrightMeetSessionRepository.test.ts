@@ -2530,4 +2530,40 @@ describe('CDP tab launch and sign-in navigation contract', () => {
     expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(2);
     connect.mockRestore();
   });
+
+  it('does not close the user Chrome context when opening the meeting window fails in attach mode', async () => {
+    const context = {
+      pages: jest.fn(() => []),
+      close: jest.fn(),
+    };
+    const browserSession = {
+      send: jest.fn().mockRejectedValue(new Error('Target creation failed')),
+    };
+    const browser = {
+      contexts: jest.fn(() => [context]),
+      isConnected: jest.fn(() => true),
+      newBrowserCDPSession: jest.fn(async () => browserSession),
+    };
+    const connect = jest
+      .spyOn(chromium, 'connectOverCDP')
+      .mockResolvedValue(browser as never);
+    const repository = new PlaywrightMeetSessionRepository(
+      { writeLine: () => undefined, event: () => undefined },
+      { generate: () => '654321' },
+      { read: () => null },
+      {
+        headful: false,
+        screenshotDir: '/tmp',
+        chromeCdpEndpoint: 'http://127.0.0.1:9222',
+      },
+    );
+
+    await expect(repository.launch('/unused', null)).rejects.toThrow(
+      'Target creation failed',
+    );
+    await repository.close();
+
+    expect(context.close).not.toHaveBeenCalled();
+    connect.mockRestore();
+  });
 });
