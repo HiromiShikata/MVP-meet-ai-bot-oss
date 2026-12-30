@@ -113,7 +113,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.started' });
 
       expect(transport.mutedStates).toEqual([true]);
-      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual([]);
+      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(
+        [],
+      );
 
       transport.handler?.({
         type: 'session.output_transcript.delta',
@@ -121,13 +123,15 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       });
 
       expect(transport.mutedStates).toEqual([true, false]);
-      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(expect.arrayContaining([
-        expect.objectContaining({
-          speakerRole: 'bot',
-          text: 'はい。ロボットです。',
-          completed: false,
-        }),
-      ]));
+      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            speakerRole: 'bot',
+            text: 'はい。ロボットです。',
+            completed: false,
+          }),
+        ]),
+      );
     } finally {
       jest.useRealTimers();
     }
@@ -142,16 +146,36 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       const speeches: Record<string, unknown>[] = [];
       repository.listenForSpeech((speech) => speeches.push(speech));
 
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: 'はい' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: 'はい',
+      });
       transport.handler?.({ type: 'local.output_speech.started' });
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: '。ロボットです。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '。ロボットです。',
+      });
       transport.handler?.({ type: 'local.output_speech.stopped' });
 
-      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(expect.arrayContaining([
-        expect.objectContaining({ speakerRole: 'bot', text: '', completed: false }),
-        expect.objectContaining({ speakerRole: 'bot', text: 'はい。ロボットです。', completed: false }),
-        expect.objectContaining({ speakerRole: 'bot', text: '', completed: true }),
-      ]));
+      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            speakerRole: 'bot',
+            text: '',
+            completed: false,
+          }),
+          expect.objectContaining({
+            speakerRole: 'bot',
+            text: 'はい。ロボットです。',
+            completed: false,
+          }),
+          expect.objectContaining({
+            speakerRole: 'bot',
+            text: '',
+            completed: true,
+          }),
+        ]),
+      );
 
       let resolved = false;
       void repository.speak('closing').then(() => (resolved = true));
@@ -172,14 +196,22 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       await repository.open({ instructions: 'listen' });
       const speeches: Record<string, unknown>[] = [];
       repository.listenForSpeech((speech) => speeches.push(speech));
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: 'はい。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: 'はい。',
+      });
       await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS);
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: '本題です。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '本題です。',
+      });
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({ type: 'local.output_speech.stopped' });
-      expect(speeches).toEqual(expect.arrayContaining([
-        expect.objectContaining({ speakerRole: 'bot', completed: true }),
-      ]));
+      expect(speeches).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ speakerRole: 'bot', completed: true }),
+        ]),
+      );
     } finally {
       jest.useRealTimers();
     }
@@ -191,10 +223,16 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       const transport = new FakeTransport();
       const repository = buildRepository(transport);
       await repository.open({ instructions: 'listen' });
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: '長い回答です。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '長い回答です。',
+      });
       transport.handler?.({ type: 'local.output_speech.started' });
       await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS);
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: 'はい。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: 'はい。',
+      });
       expect(transport.mutedStates).toEqual([]);
     } finally {
       jest.useRealTimers();
@@ -208,10 +246,16 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       const repository = buildRepository(transport);
       await repository.open({ instructions: 'listen' });
       transport.handler?.({ type: 'local.output_speech.started' });
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: '回答です。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '回答です。',
+      });
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS);
-      transport.handler?.({ type: 'session.output_transcript.delta', delta: 'はい。' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: 'はい。',
+      });
       expect(transport.mutedStates).toEqual([true]);
     } finally {
       jest.useRealTimers();
