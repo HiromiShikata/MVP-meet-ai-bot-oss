@@ -11,7 +11,9 @@ const SHARED_RULES =
 
 const japanTimeText = (atMs: number): string => {
   const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
-  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${japanTime.getUTCHours()}時${japanTime.getUTCMinutes()}分`;
+  const minutes = japanTime.getUTCMinutes();
+  const minutesText = minutes === 0 ? '' : `${minutes}分`;
+  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${japanTime.getUTCHours()}時${minutesText}`;
 };
 
 export const buildFacilitatorInstructions = (
