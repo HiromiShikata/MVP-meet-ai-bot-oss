@@ -14,6 +14,7 @@ describe('resolveSessionOptions', () => {
       admissionTimeoutMs: 120000,
       rejoinBackoffMs: 3000,
       waitForExistingDevicePollMs: 20000,
+      chromeCdpEndpoint: null,
     });
   });
 
@@ -39,6 +40,7 @@ describe('resolveSessionOptions', () => {
       admissionTimeoutMs: 2000,
       rejoinBackoffMs: 5000,
       waitForExistingDevicePollMs: 6000,
+      chromeCdpEndpoint: null,
     });
   });
 
@@ -208,4 +210,16 @@ describe('resolveSessionOptions', () => {
       );
     },
   );
+});
+
+describe('Chrome CDP endpoint', () => {
+  it('reads the optional endpoint from the environment', () => {
+    expect(
+      resolveSessionOptions(
+        {},
+        (name) =>
+          ({ MEET_CHROME_CDP_ENDPOINT: 'http://127.0.0.1:9222' })[name] ?? null,
+      ),
+    ).toMatchObject({ chromeCdpEndpoint: 'http://127.0.0.1:9222' });
+  });
 });

@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
+import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
   VoiceUtterance,
+  VoiceSpeechDelivery,
 } from '../../domain/usecases/adapter-interfaces/VoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 
@@ -10,6 +13,19 @@ export const OPENAI_LIVE_SESSIONS_URL =
   'https://api.openai.com/v1/live/sessions';
 export const GPT_LIVE_MODEL = 'gpt-live-1.2';
 export const TRANSCRIPT_SETTLE_MS = 1500;
+export const COMPLETE_ANSWER_SETTLE_MS = 300;
+export const MAX_ACTIVE_SPEECH_SETTLE_MS = 5000;
+export const MAX_SESSION_RECONNECTS = 3;
+export const PENDING_SPEECH_CLOSE_TIMEOUT_MS = 1500;
+
+const isCompleteSentence = (transcript: string): boolean =>
+  /(?:です|ます|ません|ください|しょう)(?:。)?$/.test(transcript.trim());
+
+const isBackchannel = (text: string): boolean =>
+  /^(?:(?:はい|ええ|うん)[\s、。,.!?！？]*)+$/u.test(text);
+
+const isBackchannelPrefix = (text: string): boolean =>
+  /^(?:(?:はい|ええ|うん)[\s、。,.!?！？]*)*(?:は|え|う)$/u.test(text);
 
 export const buildLiveSessionRequestBody = (input: {
   sdpOffer: string;
@@ -24,85 +40,11 @@ export const buildLiveSessionRequestBody = (input: {
     transport: { type: 'webrtc', sdp: input.sdpOffer },
   });
 
-const REFUSAL_PATTERN =
-  /いいえ|いや|だめ|ダメ|駄目|不可|拒否|録画しな|やめ|しないで|嫌|困|勘弁|遠慮|避け|できません|無理|\bno\b|nope/i;
-const HESITATION_PATTERN =
-  /待って|ちょっと|どうでしょう|わかりません|分かりません|考え/;
-const CONSENT_PATTERN =
-  /はい|いいよ|いいです|よいです|良いです|よろしい|どうぞ|お願いします|オーケー|おーけー|\bok\b|okay|大丈夫|問題ない|了解|いいと思/i;
-
-const PERMISSION_WORDS = [
-  'はい',
-  'ええ',
-  'うん',
-  'オーケー',
-  'おーけー',
-  'okay',
-  'ok',
-  '了解',
-  '録画',
-  '録音',
-  '文字起こし',
-  '議事録',
-  '作成',
-  '作って',
-  'して',
-  'してもらって',
-  'してください',
-  'してもいい',
-  'してもいいです',
-  'してもいいですよ',
-  'してもらえ',
-  'もいい',
-  'もいいです',
-  'もいいですよ',
-  'いいですよ',
-  'いいです',
-  'いいよ',
-  'いい',
-  'よいです',
-  '良いです',
-  'よろしい',
-  'どうぞ',
-  'お願いします',
-  '大丈夫',
-  '問題ない',
-  'です',
-  'ですよ',
-  'ます',
-  'ください',
-  'よ',
-  'ね',
-  'の',
-  'は',
-  'を',
-  'も',
-  'で',
-  'ので',
-  'して大丈夫',
-  'します',
-  'OK',
-].sort((a, b) => b.length - a.length);
-
-const isPermissionOnly = (text: string): boolean => {
-  let rest = text.toLowerCase();
-  for (const word of PERMISSION_WORDS) {
-    rest = rest.split(word.toLowerCase()).join('');
-  }
-  return rest === '';
-};
-
 export const classifyConsentUtterance = (
   utterance: string,
 ): 'ok' | 'refused' | 'unclear' => {
-  const text = utterance.replace(/[\s、。,.!！?？]/g, '');
-  if (text === '') return 'unclear';
-  const refusal = REFUSAL_PATTERN.test(text);
-  const consent = CONSENT_PATTERN.test(text);
-  if (refusal) return consent ? 'unclear' : 'refused';
-  if (HESITATION_PATTERN.test(text)) return 'unclear';
-  if (consent && isPermissionOnly(text)) return 'ok';
-  return 'unclear';
+  return classifyConsentAnswer(utterance, 'recording-and-transcription')
+    .recording;
 };
 
 export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssistantSessionRepository {
@@ -116,8 +58,46 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private transcriptBuffer = '';
   private utteranceListener: ((event: VoiceUtterance) => void) | null = null;
   private speechActivityListener: (() => void) | null = null;
+  private speechListener: ((speech: VoiceSpeech) => void) | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private botTranscriptBuffer = '';
+  private botTranscriptSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  private callerSpeechSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  private callerSpeechSettled: (() => void) | null = null;
+  private callerSpeechSettling: Promise<void> | null = null;
+  private inputSpeechStartedAtMs: number | null = null;
+  private outputSpeechStartedAtMs: number | null = null;
+  private inputSpeechId: string | null = null;
+  private outputSpeechId: string | null = null;
   private closePromise: Promise<void> | null = null;
+  private sessionEnded = false;
+  private closingRequested = false;
+  private sessionInstructions = '';
+  private reconnectCount = 0;
+  private pendingSpeechText: string | null = null;
+  private pendingSpeechVersion = 0;
+  private outputSpeechVersion = 0;
+  private outputTranscriptSettled: (() => void) | null = null;
+  private inputSpeechActive = false;
+  private participantSpeechSinceReAsk: boolean | null = null;
+  private inputSpeechStoppedAtMs: number | null = null;
+  private lastInputTranscriptAtMs: number | null = null;
+  private inputFrameSpeechId: string | null = null;
+  private outputFrameSpeechId: string | null = null;
+  private speechCompletion: (() => void) | null = null;
+  private speechCompletionTimer: ReturnType<typeof setTimeout> | null = null;
+  private queuedSpeech: Array<{
+    text: string;
+    delivery: VoiceSpeechDelivery;
+    resolve: () => void;
+  }> = [];
+  private lastTranscriptArrivedAfterSpeechStopped = false;
+  private replySettledWithoutTranscriptCompletion = false;
+  private outputSpeechStartedBeforeTranscript = false;
+  private outputSpeechActive = false;
+  private outputSpeechMuted = false;
+  private outputSpeechMuteUtterance = false;
+  private outputSpeechFrameHeld = false;
   constructor(
     readonly options: {
       fetch: typeof fetch;
@@ -141,6 +121,9 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private startSession = async (input: {
     instructions: string;
   }): Promise<void> => {
+    this.sessionInstructions = input.instructions;
+    this.closed = false;
+    this.sessionEnded = false;
     const apiKey = this.options.readApiKey();
     if (!apiKey) throw new Error('OPENAI_API_KEY is missing');
     try {
@@ -201,14 +184,74 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     }
   };
 
-  speak = async (text: string): Promise<void> => {
+  speak = (
+    text: string,
+    delivery: VoiceSpeechDelivery = 'always',
+  ): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (
+        delivery === 'unless-participant-answers' &&
+        this.participantSpokeSinceReAskStarted()
+      ) {
+        resolve();
+        return;
+      }
+      this.queuedSpeech.push({ text, delivery, resolve });
+      void this.startNextSpeech();
+    });
+
+  private startNextSpeech = async (): Promise<void> => {
+    if (this.speechCompletion !== null || this.queuedSpeech.length === 0)
+      return;
+    if (this.callerSpeechSettling !== null)
+      await this.waitForCallerSpeechToSettle();
+    if (this.speechCompletion !== null) return;
+    const request = this.queuedSpeech.shift();
+    if (request === undefined) return;
+    if (
+      request.delivery === 'unless-participant-answers' &&
+      this.participantSpokeSinceReAskStarted()
+    ) {
+      request.resolve();
+      void this.startNextSpeech();
+      return;
+    }
+    this.pendingSpeechText = request.text;
+    this.releaseMutedOutputSpeech();
+    this.pendingSpeechVersion += 1;
+    this.outputTranscriptSettled = null;
+    this.speechCompletion = request.resolve;
+    this.speechListener?.({
+      speechId: randomUUID(),
+      speakerRole: 'bot',
+      text: request.text,
+      startedAtMs: Date.now(),
+      completed: false,
+      instructed: true,
+    });
     this.options.transport.sendEvent({
       type: 'session.instructions.append',
       event_id: randomUUID(),
       delegation_id: null,
-      content: '次の質問を今すぐ一度だけ読み上げてください：' + text,
+      content: `Read the following exactly, without an introduction or explanation: <say>${request.text}</say>`,
     });
+    this.speechCompletionTimer = setTimeout(() => {
+      if (this.speechCompletion === request.resolve) {
+        this.options.logError('No local output speech event received.');
+        this.finishSpeechCompletion();
+      }
+    }, 10000);
   };
+
+  startReAsk = (): void => {
+    this.participantSpeechSinceReAsk = false;
+  };
+
+  participantSpokeSinceReAskStarted = (): boolean =>
+    this.participantSpeechSinceReAsk === true || this.participantIsAnswering();
+
+  private participantIsAnswering = (): boolean =>
+    this.inputSpeechActive || this.pendingReplies.length > 0;
 
   waitForConsentReply = (
     timeoutMs: number,
@@ -238,13 +281,40 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       this.waitingReply = finish;
     });
   billedSeconds = (): number => this.options.transport.billedSeconds();
-  close = (): Promise<void> => (this.closePromise ??= this.shutdown());
+  close = (): Promise<void> => {
+    this.closingRequested = true;
+    return (this.closePromise ??= this.shutdown());
+  };
 
   private shutdown = async (): Promise<void> => {
     try {
+      this.finishSpeechCompletion();
       if (this.closed) return;
       this.listen();
+      if (this.pendingSpeechText !== null) {
+        const pendingSpeechVersion = this.pendingSpeechVersion;
+        await new Promise<void>((resolve) => {
+          this.outputTranscriptSettled = () => {
+            if (this.pendingSpeechVersion === pendingSpeechVersion) resolve();
+          };
+          setTimeout(() => {
+            if (
+              this.pendingSpeechText !== null &&
+              this.pendingSpeechVersion === pendingSpeechVersion
+            ) {
+              this.options.logError('Timed out waiting for spoken sentence.');
+              this.pendingSpeechText = null;
+              this.outputTranscriptSettled = null;
+              resolve();
+            }
+          }, PENDING_SPEECH_CLOSE_TIMEOUT_MS);
+        });
+      }
       await new Promise<void>((resolve) => {
+        if (this.sessionEnded) {
+          resolve();
+          return;
+        }
         const timer = setTimeout(resolve, 5000);
         this.ended = () => {
           clearTimeout(timer);
@@ -271,24 +341,310 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private handleEvent = (event: Record<string, unknown>): void => {
     this.options.recordEvent?.(event);
     if (event.type === 'session.started') this.started?.();
+    if (event.type === 'error') {
+      const error = event.error;
+      if (typeof error === 'object' && error !== null) {
+        const code = (error as { code?: unknown }).code;
+        const message = (error as { message?: unknown }).message;
+        const errorLine = `Voice API error: ${String(code)} ${String(message)}`
+          .replace(/[\r\n]+/g, ' ')
+          .trim();
+        this.options.logError(errorLine);
+      }
+    }
     if (event.type === 'session.closed') {
-      this.closed = true;
+      this.sessionEnded = true;
+      this.finishSpeechCompletion();
       this.ended?.();
+      if (
+        !this.closingRequested &&
+        this.reconnectCount < MAX_SESSION_RECONNECTS
+      ) {
+        this.reconnectCount += 1;
+        void this.reconnect();
+      } else if (!this.closingRequested) {
+        this.closed = true;
+        this.options.logError('Live session reconnect limit reached.');
+      } else this.closed = true;
       return;
     }
     if (this.closed) return;
-    if (event.type === 'session.input_transcript.delta')
+    if (event.type === 'local.input_speech.started') {
+      this.inputSpeechActive = true;
+      if (this.participantSpeechSinceReAsk !== null)
+        this.participantSpeechSinceReAsk = true;
+      this.queuedSpeech = this.queuedSpeech.filter((queued) => {
+        if (queued.delivery === 'always') return true;
+        queued.resolve();
+        return false;
+      });
+      this.inputSpeechStoppedAtMs = null;
+      this.inputSpeechStartedAtMs = null;
+      this.inputSpeechId = null;
+      this.lastTranscriptArrivedAfterSpeechStopped = false;
+      this.replySettledWithoutTranscriptCompletion = false;
+      this.inputFrameSpeechId = randomUUID();
+      this.speechListener?.({
+        speechId: this.inputFrameSpeechId,
+        speakerRole: 'participant',
+        text: '',
+        startedAtMs: Date.now(),
+        completed: false,
+      });
+      this.scheduleTranscriptSettle();
+      return;
+    }
+    if (event.type === 'local.input_speech.stopped') {
+      this.inputSpeechActive = false;
+      this.inputSpeechStoppedAtMs = Date.now();
+      if (this.inputFrameSpeechId !== null) {
+        this.speechListener?.({
+          speechId: this.inputFrameSpeechId,
+          speakerRole: 'participant',
+          text: '',
+          startedAtMs: this.inputSpeechStoppedAtMs,
+          completed: true,
+        });
+        this.inputFrameSpeechId = null;
+      }
+      this.scheduleTranscriptSettle();
+      return;
+    }
+    if (event.type === 'local.output_speech.started') {
+      this.outputSpeechActive = true;
+      if (this.botTranscriptBuffer === '')
+        this.outputSpeechStartedBeforeTranscript = true;
+      if (this.outputSpeechMuted || this.outputSpeechFrameHeld) {
+        this.outputSpeechFrameHeld = true;
+        return;
+      }
+      this.outputFrameSpeechId = randomUUID();
+      this.speechListener?.({
+        speechId: this.outputFrameSpeechId,
+        speakerRole: 'bot',
+        text: '',
+        startedAtMs: Date.now(),
+        completed: false,
+      });
+      return;
+    }
+    if (event.type === 'local.output_speech.stopped') {
+      const muted = this.outputSpeechMuted;
+      const mutedUtterance = this.outputSpeechMuteUtterance;
+      this.outputSpeechActive = false;
+      this.outputSpeechStartedBeforeTranscript = false;
+      this.outputSpeechMuteUtterance = false;
+      if (muted || mutedUtterance) {
+        this.releaseMutedOutputSpeech();
+        this.outputSpeechFrameHeld = false;
+        return;
+      }
+      if (this.outputSpeechFrameHeld && this.botTranscriptBuffer !== '') {
+        this.releaseOutputSpeechFrame();
+      }
+      if (this.outputFrameSpeechId !== null) {
+        this.speechListener?.({
+          speechId: this.outputFrameSpeechId,
+          speakerRole: 'bot',
+          text: '',
+          startedAtMs: Date.now(),
+          completed: true,
+        });
+        this.outputFrameSpeechId = null;
+      }
+      this.finishSpeechCompletion();
+      return;
+    }
+    if (event.type === 'session.input_transcript.delta') {
       this.speechActivityListener?.();
+      if (this.inputSpeechStartedAtMs === null)
+        this.inputSpeechStartedAtMs = Date.now();
+      if (this.inputSpeechId === null) this.inputSpeechId = randomUUID();
+      this.lastInputTranscriptAtMs = Date.now();
+      this.lastTranscriptArrivedAfterSpeechStopped =
+        this.inputSpeechStoppedAtMs !== null;
+      this.resetCallerSpeechSettleTimer();
+    }
+    if (
+      event.type === 'session.output_transcript.delta' &&
+      typeof event.delta === 'string'
+    ) {
+      if (this.botTranscriptBuffer === '') {
+        this.outputSpeechStartedBeforeTranscript = this.outputSpeechActive;
+        this.outputSpeechMuteUtterance = false;
+      }
+      const hadOutputSpeech = this.outputSpeechStartedBeforeTranscript;
+      if (this.outputSpeechStartedAtMs === null)
+        this.outputSpeechStartedAtMs = Date.now();
+      this.botTranscriptBuffer += event.delta;
+      const backchannel = isBackchannel(this.botTranscriptBuffer);
+      const backchannelPrefix = isBackchannelPrefix(this.botTranscriptBuffer);
+      if (!hadOutputSpeech && this.pendingSpeechText === null && backchannel) {
+        if (!this.outputSpeechMuted) {
+          this.outputSpeechMuted = true;
+          this.outputSpeechMuteUtterance = true;
+          this.options.transport.setOutputMuted(true);
+        }
+      }
+      const suppressOutput =
+        !hadOutputSpeech && (backchannel || backchannelPrefix);
+      if (hadOutputSpeech || (!backchannel && !backchannelPrefix)) {
+        if (this.outputSpeechMuted) this.releaseMutedOutputSpeech();
+        if (!backchannel && !backchannelPrefix)
+          this.outputSpeechMuteUtterance = false;
+        if (this.outputSpeechFrameHeld) this.releaseOutputSpeechFrame();
+      } else {
+        this.outputSpeechFrameHeld = true;
+      }
+      if (this.outputSpeechId === null) {
+        this.outputSpeechId = randomUUID();
+        this.outputSpeechVersion = this.pendingSpeechVersion;
+      }
+      if (!suppressOutput)
+        this.speechListener?.({
+          speechId: this.outputSpeechId,
+          speakerRole: 'bot',
+          text: this.botTranscriptBuffer,
+          startedAtMs: this.outputSpeechStartedAtMs,
+          completed: false,
+        });
+      if (this.botTranscriptSettleTimer !== null)
+        clearTimeout(this.botTranscriptSettleTimer);
+      this.botTranscriptSettleTimer = setTimeout(() => {
+        const text = this.botTranscriptBuffer;
+        this.botTranscriptBuffer = '';
+        this.botTranscriptSettleTimer = null;
+        if (text !== '') {
+          if (isBackchannel(text)) this.releaseMutedOutputSpeech();
+          else {
+            this.outputSpeechMuteUtterance = false;
+            if (this.outputSpeechFrameHeld) this.releaseOutputSpeechFrame();
+            this.speechListener?.({
+              speechId: this.outputSpeechId ?? randomUUID(),
+              speakerRole: 'bot',
+              text,
+              startedAtMs: this.outputSpeechStartedAtMs ?? Date.now(),
+              completed: true,
+            });
+          }
+          this.outputSpeechStartedAtMs = null;
+          this.outputSpeechId = null;
+          this.outputSpeechFrameHeld = false;
+          if (!this.outputSpeechActive) this.outputSpeechMuteUtterance = false;
+          if (this.outputSpeechVersion === this.pendingSpeechVersion) {
+            this.pendingSpeechText = null;
+            this.outputTranscriptSettled?.();
+            this.outputTranscriptSettled = null;
+          }
+        }
+      }, TRANSCRIPT_SETTLE_MS);
+    }
     if (
       event.type === 'session.input_transcript.delta' &&
-      (this.collecting || this.utteranceListener !== null) &&
       typeof event.delta === 'string'
     ) {
       this.transcriptBuffer += event.delta;
+      this.speechListener?.({
+        speechId: this.inputSpeechId ?? randomUUID(),
+        speakerRole: 'participant',
+        text: this.transcriptBuffer,
+        startedAtMs: this.inputSpeechStartedAtMs ?? Date.now(),
+        completed: false,
+      });
       this.clearSettleTimer();
-      this.settleTimer = setTimeout(
-        () => this.settleTranscriptReply(),
-        TRANSCRIPT_SETTLE_MS,
+      this.scheduleTranscriptSettle();
+    }
+  };
+
+  private finishSpeechCompletion = (): void => {
+    if (this.speechCompletionTimer !== null) {
+      clearTimeout(this.speechCompletionTimer);
+      this.speechCompletionTimer = null;
+    }
+    const completion = this.speechCompletion;
+    this.speechCompletion = null;
+    completion?.();
+    void this.startNextSpeech();
+  };
+
+  private releaseMutedOutputSpeech = (): void => {
+    if (!this.outputSpeechMuted) return;
+    this.outputSpeechMuted = false;
+    this.options.transport.setOutputMuted(false);
+  };
+
+  private releaseOutputSpeechFrame = (): void => {
+    if (!this.outputSpeechFrameHeld) return;
+    this.outputSpeechFrameHeld = false;
+    this.outputFrameSpeechId = randomUUID();
+    this.speechListener?.({
+      speechId: this.outputFrameSpeechId,
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: this.outputSpeechStartedAtMs ?? Date.now(),
+      completed: false,
+    });
+  };
+
+  private scheduleTranscriptSettle = (): void => {
+    if (this.transcriptBuffer === '') return;
+    this.clearSettleTimer();
+    const finished = isCompleteSentence(this.transcriptBuffer);
+    const classifiedAnswer = classifyConsentAnswer(
+      this.transcriptBuffer.trim(),
+      'recording-and-transcription',
+    );
+    const decisive =
+      (classifiedAnswer.recording === 'ok' &&
+        classifiedAnswer.transcription === 'ok') ||
+      (classifiedAnswer.recording === 'refused' &&
+        classifiedAnswer.transcription === 'refused') ||
+      /次の議題|次に進|次へ|次の話題|次の項目/.test(this.transcriptBuffer);
+    let delay = TRANSCRIPT_SETTLE_MS;
+    if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
+    else if (
+      this.inputSpeechStoppedAtMs !== null &&
+      (decisive || finished) &&
+      this.lastInputTranscriptAtMs !== null
+    ) {
+      const elapsed =
+        Date.now() -
+        Math.max(this.lastInputTranscriptAtMs, this.inputSpeechStoppedAtMs);
+      delay = Math.max(0, COMPLETE_ANSWER_SETTLE_MS - elapsed);
+    }
+    this.settleTimer = setTimeout(() => this.settleTranscriptReply(), delay);
+  };
+
+  private settleCallerSpeechNow = (): void => {
+    if (this.callerSpeechSettleTimer !== null)
+      clearTimeout(this.callerSpeechSettleTimer);
+    this.callerSpeechSettleTimer = null;
+    const settled = this.callerSpeechSettled;
+    this.callerSpeechSettled = null;
+    this.callerSpeechSettling = null;
+    settled?.();
+  };
+
+  private reconnect = async (): Promise<void> => {
+    const pendingSpeech = this.pendingSpeechText;
+    await this.options.transport.close();
+    if (this.closePromise !== null) return;
+    try {
+      await this.startSession({
+        instructions: this.sessionInstructions,
+      });
+      if (pendingSpeech !== null) {
+        this.options.transport.sendEvent({
+          type: 'session.instructions.append',
+          event_id: randomUUID(),
+          delegation_id: null,
+          content: `Read the following exactly, without an introduction or explanation: <say>${pendingSpeech}</say>`,
+        });
+      }
+    } catch (error) {
+      this.closed = true;
+      this.options.logError(
+        `Live session reconnect failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   };
@@ -298,6 +654,37 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.settleTimer = null;
   };
 
+  private resetCallerSpeechSettleTimer = (): void => {
+    if (this.callerSpeechSettleTimer !== null)
+      clearTimeout(this.callerSpeechSettleTimer);
+    if (this.callerSpeechSettling === null) {
+      this.callerSpeechSettling = new Promise((resolve) => {
+        this.callerSpeechSettled = resolve;
+      });
+    }
+    const classifiedAnswer = classifyConsentAnswer(
+      this.transcriptBuffer.trim(),
+      'recording-and-transcription',
+    );
+    const answerIsClear =
+      classifiedAnswer.recording !== 'unclear' ||
+      classifiedAnswer.transcription !== 'unclear';
+    const delay =
+      this.inputSpeechStoppedAtMs !== null && answerIsClear
+        ? COMPLETE_ANSWER_SETTLE_MS
+        : TRANSCRIPT_SETTLE_MS;
+    this.callerSpeechSettleTimer = setTimeout(() => {
+      this.callerSpeechSettleTimer = null;
+      const settled = this.callerSpeechSettled;
+      this.callerSpeechSettled = null;
+      this.callerSpeechSettling = null;
+      settled?.();
+    }, delay);
+  };
+
+  private waitForCallerSpeechToSettle = (): Promise<void> =>
+    this.callerSpeechSettling ?? Promise.resolve();
+
   listenForUtterances = (handler: (event: VoiceUtterance) => void): void => {
     this.utteranceListener = handler;
   };
@@ -306,22 +693,80 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.speechActivityListener = handler;
   };
 
+  listenForSpeech = (handler: (speech: VoiceSpeech) => void): void => {
+    this.speechListener = handler;
+  };
+
   private settleTranscriptReply = (): void => {
     this.settleTimer = null;
-    if (!this.collecting && this.utteranceListener === null) return;
+    if (this.transcriptBuffer === '') return;
+    const classifiedAnswer = classifyConsentAnswer(
+      this.transcriptBuffer.trim(),
+      'recording-and-transcription',
+    );
+    const decisive =
+      (classifiedAnswer.recording === 'ok' &&
+        classifiedAnswer.transcription === 'ok') ||
+      (classifiedAnswer.recording === 'refused' &&
+        classifiedAnswer.transcription === 'refused') ||
+      /次の議題|次に進|次へ|次の話題|次の項目/.test(this.transcriptBuffer);
+    const partialConsentRefusal =
+      classifiedAnswer.recording === 'refused' &&
+      classifiedAnswer.transcription === 'unclear';
+    if (
+      this.inputSpeechStoppedAtMs !== null &&
+      !this.lastTranscriptArrivedAfterSpeechStopped &&
+      !decisive &&
+      !partialConsentRefusal
+    ) {
+      const utterance = this.transcriptBuffer.trim();
+      this.collecting = false;
+      this.replySettledWithoutTranscriptCompletion = true;
+      this.utteranceListener?.({
+        utterance,
+        reply: classifyConsentUtterance(utterance),
+      });
+      const reply: VoiceConsentReplyEvent = {
+        reply: classifyConsentUtterance(utterance),
+        utterance,
+        atMs:
+          (this.inputSpeechStartedAtMs ?? Date.now()) + TRANSCRIPT_SETTLE_MS,
+      };
+      if (this.waitingReply) {
+        const waiter = this.waitingReply;
+        this.waitingReply = null;
+        waiter(reply);
+      } else this.pendingReplies.push(reply);
+      if (isCompleteSentence(utterance)) this.settleCallerSpeechNow();
+      return;
+    }
     const utterance = this.transcriptBuffer;
     this.transcriptBuffer = '';
+    this.settleCallerSpeechNow();
+    const startedAtMs = this.inputSpeechStartedAtMs ?? Date.now();
+    const speechId = this.inputSpeechId ?? randomUUID();
     const wasCollecting = this.collecting;
     this.collecting = false;
-    this.utteranceListener?.({
-      utterance,
-      reply: classifyConsentUtterance(utterance),
+    this.speechListener?.({
+      speechId,
+      speakerRole: 'participant',
+      text: utterance.trim(),
+      startedAtMs,
+      completed: true,
     });
-    if (!wasCollecting) return;
+    const normalizedUtterance = utterance.trim();
+    const replyWasAlreadySettled = this.replySettledWithoutTranscriptCompletion;
+    this.replySettledWithoutTranscriptCompletion = false;
+    if (!replyWasAlreadySettled)
+      this.utteranceListener?.({
+        utterance: normalizedUtterance,
+        reply: classifyConsentUtterance(normalizedUtterance),
+      });
+    if (!wasCollecting || replyWasAlreadySettled) return;
     const reply: VoiceConsentReplyEvent = {
-      reply: classifyConsentUtterance(utterance),
-      utterance,
-      atMs: Date.now(),
+      reply: classifyConsentUtterance(normalizedUtterance),
+      utterance: normalizedUtterance,
+      atMs: startedAtMs + TRANSCRIPT_SETTLE_MS,
     };
     if (this.waitingReply) {
       const waiter = this.waitingReply;

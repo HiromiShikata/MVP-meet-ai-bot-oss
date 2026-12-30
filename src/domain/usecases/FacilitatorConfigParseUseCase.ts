@@ -1,4 +1,5 @@
 import { FacilitatorConfig } from '../entities/FacilitatorConfig';
+import { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
 
@@ -118,11 +119,34 @@ const parseNameList = (
   });
 };
 
-export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
+export const parseFacilitatorConfig = (
+  raw: unknown,
+  botImageFileRepository: BotImageFileRepository,
+): FacilitatorConfig => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('Facilitator config must be a JSON object');
   }
   const record = raw as Record<string, unknown>;
+  const botImagePath = record.botImagePath;
+  const botImageBasename =
+    typeof botImagePath === 'string'
+      ? botImagePath.slice(botImagePath.lastIndexOf('/') + 1)
+      : null;
+  const botImageExtension =
+    botImageBasename === null
+      ? null
+      : botImageBasename.slice(botImageBasename.lastIndexOf('.'));
+  if (
+    botImagePath !== undefined &&
+    (typeof botImagePath !== 'string' ||
+      !botImageFileRepository.exists(botImagePath) ||
+      !/\.(png|jpe?g)$/i.test(botImageExtension ?? '') ||
+      botImageBasename === botImageExtension)
+  ) {
+    throw new Error(
+      'Facilitator config field "botImagePath" must be an existing PNG or JPEG file',
+    );
+  }
   const meetingStartAtMs = parseIsoTimeMs(record, 'meetingStartAt');
   const meetingEndAtMs = parseIsoTimeMs(record, 'meetingEndAt');
   if (meetingEndAtMs <= meetingStartAtMs) {
@@ -153,5 +177,8 @@ export const parseFacilitatorConfig = (raw: unknown): FacilitatorConfig => {
       record,
       'externalSpeakerNames',
     ),
+    ...(botImagePath === undefined
+      ? {}
+      : { botImagePath: botImagePath as string }),
   };
 };

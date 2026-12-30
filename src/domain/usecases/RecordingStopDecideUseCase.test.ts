@@ -111,4 +111,106 @@ describe('RecordingStopDecideUseCase', () => {
     const decision = await useCase.run({ ...input, aloneStopMs });
     expect(decision).toEqual(expected);
   });
+
+  it.each([
+    [
+      'continues before the closing greeting grace period',
+      { nowMs: 10999, closingSpokenAtMs: 1000, otherParticipantCount: 0 },
+      { action: 'continue', reason: null },
+    ],
+    [
+      'stops after the closing greeting when alone',
+      { nowMs: 11000, closingSpokenAtMs: 1000, otherParticipantCount: 0 },
+      { action: 'stop', reason: 'closing-finished-and-alone' },
+    ],
+    [
+      'does not use the closing reason while another participant remains',
+      { nowMs: 11000, closingSpokenAtMs: 1000, otherParticipantCount: 1 },
+      { action: 'continue', reason: null },
+    ],
+    [
+      'stops within the closing grace period after participants leave later',
+      {
+        nowMs: 11000,
+        closingSpokenAtMs: 1000,
+        otherParticipantCount: null,
+        lastOtherParticipantSeenAtMs: 5000,
+      },
+      { action: 'stop', reason: 'closing-finished-and-alone' },
+    ],
+    [
+      'does not use the closing reason without a closing timestamp',
+      { nowMs: 11000, closingSpokenAtMs: null, otherParticipantCount: 0 },
+      { action: 'continue', reason: null },
+    ],
+  ])('%s', async (_name, input, expected) => {
+    const decision = await useCase.run({
+      nowMs: input.nowMs,
+      hardStopAtMs: null,
+      lastOtherParticipantSeenAtMs:
+        'lastOtherParticipantSeenAtMs' in input
+          ? input.lastOtherParticipantSeenAtMs
+          : null,
+      stillInCall: true,
+      aloneStopMs,
+      closingSpokenAtMs: input.closingSpokenAtMs,
+      otherParticipantCount: input.otherParticipantCount,
+    });
+    expect(decision).toEqual(expected);
+  });
+
+  it.each([
+    [
+      'continues before the departure stop delay',
+      12999,
+      10000,
+      3000,
+      { action: 'continue', reason: null },
+    ],
+    [
+      'stops when the departure stop delay has elapsed',
+      13000,
+      10000,
+      3000,
+      { action: 'stop', reason: 'others-left' },
+    ],
+    [
+      'continues when the departure stop delay is disabled',
+      13000,
+      10000,
+      null,
+      { action: 'continue', reason: null },
+    ],
+  ])(
+    '%s',
+    async (
+      _name,
+      nowMs,
+      otherParticipantsGoneSinceMs,
+      departureStopMs,
+      expected,
+    ) => {
+      const run = useCase.run as unknown as (input: {
+        nowMs: number;
+        hardStopAtMs: number | null;
+        aloneStopMs: number;
+        lastOtherParticipantSeenAtMs: number | null;
+        stillInCall: boolean;
+        otherParticipantsGoneSinceMs: number | null;
+        departureStopMs: number | null;
+      }) => Promise<RecordingStopDecision>;
+
+      await expect(
+        run({
+          nowMs,
+          hardStopAtMs: null,
+          aloneStopMs,
+          lastOtherParticipantSeenAtMs: 10000,
+          stillInCall: true,
+          otherParticipantsGoneSinceMs,
+          departureStopMs,
+        }),
+      ).resolves.toEqual(expected);
+    },
+  );
 });

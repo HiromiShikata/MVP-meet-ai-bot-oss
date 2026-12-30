@@ -19,9 +19,13 @@ class FakeRecordingProcessHost implements RecordingProcessHost {
   exitsAfterKill = true;
   fileSize: number | null = 1000;
   runExitCode = 0;
+  fileSizes: (number | null)[] = [];
+  fileSizeReads = 0;
+  exitSequence: boolean[] = [];
   failSinkStop = false;
   failSinkCreate = false;
   failDisplayStop = false;
+  failCaptureStart = false;
   private exitWaits = 0;
 
   startVirtualDisplay = async (): Promise<{
@@ -58,6 +62,7 @@ class FakeRecordingProcessHost implements RecordingProcessHost {
   };
 
   startCapture = (ffmpegArguments: string[]): RecordingCaptureHandle => {
+    if (this.failCaptureStart) throw new Error('ffmpeg could not be started');
     this.calls.push('startCapture');
     this.captureArguments.push(ffmpegArguments);
     this.exitWaits = 0;
@@ -68,6 +73,8 @@ class FakeRecordingProcessHost implements RecordingProcessHost {
       waitForExit: async (timeoutMs: number) => {
         this.calls.push(`waitForExit:${timeoutMs}`);
         this.exitWaits += 1;
+        if (this.exitSequence.length > 0)
+          return this.exitSequence.shift() ?? false;
         if (this.exitWaits === 1) {
           return this.exitsAfterRequestStop;
         }
@@ -90,6 +97,11 @@ class FakeRecordingProcessHost implements RecordingProcessHost {
 
   fileSizeBytes = (filePath: string): number | null => {
     this.calls.push(`fileSize:${filePath}`);
+    this.fileSizeReads += 1;
+    if (this.fileSizes.length > 0)
+      return this.fileSizes[
+        Math.min(this.fileSizeReads - 1, this.fileSizes.length - 1)
+      ];
     return this.fileSize;
   };
 
@@ -151,6 +163,9 @@ describe('buildFfmpegCaptureArguments', () => {
         '512',
         '-f',
         'x11grab',
+        '-draw_mouse',
+        '0',
+        '-copyts',
         '-framerate',
         '15',
         '-video_size',
@@ -166,7 +181,7 @@ describe('buildFfmpegCaptureArguments', () => {
         '-c:v',
         'libx264',
         '-preset',
-        'veryfast',
+        'ultrafast',
         '-crf',
         '28',
         '-pix_fmt',
@@ -175,6 +190,8 @@ describe('buildFfmpegCaptureArguments', () => {
         'aac',
         '-b:a',
         '128k',
+        '-avoid_negative_ts',
+        'make_zero',
         captureFilePath,
       ]);
     },
@@ -192,7 +209,7 @@ describe('buildMp4FinalizeArguments', () => {
       'error',
       '-i',
       captureFilePath,
-      '-c',
+      '-c:v',
       'copy',
       '-movflags',
       '+faststart',
@@ -262,11 +279,36 @@ describe('FfmpegMeetingRecorder', () => {
     ]);
   });
 
+  it('rejects start when ffmpeg cannot be started', async () => {
+    const { host, recorder } = buildRecorder();
+    host.failCaptureStart = true;
+    await recorder.prepareEnvironment();
+    await expect(recorder.start(mp4Path)).rejects.toThrow(
+      'ffmpeg could not be started',
+    );
+  });
+
   it('does nothing when started twice', async () => {
     const { host, recorder } = buildRecorder();
     await recorder.prepareEnvironment();
     await recorder.start(mp4Path);
     await recorder.start(mp4Path);
+    expect(host.captureArguments).toHaveLength(1);
+  });
+
+  it('prepares capture resources without capturing until start is called', async () => {
+    const { host, recorder } = buildRecorder();
+
+    await recorder.prepare(mp4Path);
+
+    expect(host.calls).toEqual([
+      'startVirtualDisplay',
+      'createSink:meet-record-1',
+    ]);
+    expect(host.captureArguments).toHaveLength(0);
+
+    await recorder.start(mp4Path);
+
     expect(host.captureArguments).toHaveLength(1);
   });
 
@@ -278,7 +320,7 @@ describe('FfmpegMeetingRecorder', () => {
     await recorder.stop();
     expect(host.calls).toEqual([
       'requestStop',
-      'waitForExit:20000',
+      'waitForExit:30000',
       `fileSize:${mkvPath}`,
       'run:ffmpeg',
       `remove:${mkvPath}`,
@@ -294,6 +336,20 @@ describe('FfmpegMeetingRecorder', () => {
     expect(events).toContain(`Recording saved: ${mp4Path}`);
   });
 
+  it('discards all recording files and logs deletion without saving', async () => {
+    const { host, events, recorder } = buildRecorder();
+    await recorder.prepare(mp4Path);
+    await recorder.start(mp4Path);
+
+    await recorder.discard();
+
+    expect(host.removedFiles).toEqual([mp4Path, mkvPath]);
+    expect(events).toContain(`Recording deleted: ${mp4Path}`);
+    expect(events.some((event) => event.startsWith('Recording saved'))).toBe(
+      false,
+    );
+  });
+
   it('kills the capture when it does not exit after the stop request', async () => {
     const { host, recorder } = buildRecorder();
     host.exitsAfterRequestStop = false;
@@ -303,7 +359,7 @@ describe('FfmpegMeetingRecorder', () => {
     await recorder.stop();
     expect(host.calls.slice(0, 5)).toEqual([
       'requestStop',
-      'waitForExit:20000',
+      'waitForExit:30000',
       'kill',
       'waitForExit:10000',
       `fileSize:${mkvPath}`,
@@ -319,12 +375,27 @@ describe('FfmpegMeetingRecorder', () => {
     expect(host.calls).not.toContain('kill');
   });
 
+  it('waits while the capture file keeps growing after the stop request', async () => {
+    const { host, recorder } = buildRecorder();
+    host.exitSequence = [false, false, true];
+    host.fileSizes = [100, 200, 200];
+    await recorder.prepareEnvironment();
+    await recorder.start(mp4Path);
+
+    await recorder.stop();
+
+    expect(host.calls).not.toContain('kill');
+    expect(host.fileSizeReads).toBeGreaterThanOrEqual(3);
+  });
+
   it('keeps the capture file and reports the failure when the remux fails', async () => {
     const { host, events, recorder } = buildRecorder();
     host.runExitCode = 1;
     await recorder.prepareEnvironment();
     await recorder.start(mp4Path);
-    await recorder.stop();
+    await expect(recorder.stop()).rejects.toThrow(
+      'Recording finalize failed with exit code 1',
+    );
     expect(host.removedFiles).toEqual([]);
     expect(events.some((event) => event.startsWith('Recording saved'))).toBe(
       false,
@@ -340,7 +411,9 @@ describe('FfmpegMeetingRecorder', () => {
     host.fileSize = size;
     await recorder.prepareEnvironment();
     await recorder.start(mp4Path);
-    await recorder.stop();
+    await expect(recorder.stop()).rejects.toThrow(
+      'No recording data was produced.',
+    );
     expect(events).toContain('No recording data was produced.');
     expect(host.runCommands).toEqual([]);
     expect(host.removedFiles).toEqual([]);

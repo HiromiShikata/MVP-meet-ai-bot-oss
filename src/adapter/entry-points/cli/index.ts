@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { MeetAccount } from '../../../domain/entities/MeetAccount';
 import { RecordingConfig } from '../../../domain/entities/RecordingConfig';
@@ -11,6 +11,7 @@ import { MeetJoinDecideUseCase } from '../../../domain/usecases/MeetJoinDecideUs
 import { RecordingStopDecideUseCase } from '../../../domain/usecases/RecordingStopDecideUseCase';
 import { FfmpegMeetingRecorder } from '../../repositories/FfmpegMeetingRecorder';
 import { FileTranscriptRepository } from '../../repositories/FileTranscriptRepository';
+import { describeSavedOutputs } from './describeSavedOutputs';
 import { NodeEnvironmentVariableReader } from '../../repositories/NodeEnvironmentVariableReader';
 import { NodeRecordingProcessHost } from '../../repositories/NodeRecordingProcessHost';
 import { NodeTotpGenerator } from '../../repositories/NodeTotpGenerator';
@@ -37,9 +38,18 @@ import {
 import { OpenAiGptLiveVoiceAssistantSessionRepository } from '../../repositories/OpenAiGptLiveVoiceAssistantSessionRepository';
 import { FileVoiceConsentRecordRepository } from '../../repositories/FileVoiceConsentRecordRepository';
 import { VoiceConsentSessionRunUseCase } from '../../../domain/usecases/VoiceConsentSessionRunUseCase';
-import { waitUntilFacilitatorStart } from '../../../domain/usecases/FacilitationRunUseCase';
+import {
+  FACILITATION_TICK_MS,
+  waitUntilFacilitatorStart,
+} from '../../../domain/usecases/FacilitationRunUseCase';
 import { parseFacilitatorConfig } from '../../../domain/usecases/FacilitatorConfigParseUseCase';
 import { FacilitatorConfig } from '../../../domain/entities/FacilitatorConfig';
+import { toImageDataUrl } from '../../../domain/usecases/toImageDataUrl';
+import { FileConversationLogRepository } from '../../repositories/FileConversationLogRepository';
+import { FileVoiceSessionEventRepository } from '../../repositories/FileVoiceSessionEventRepository';
+import { ConversationRecordUseCase } from '../../../domain/usecases/ConversationRecordUseCase';
+import { NodeBotImageFileRepository } from '../../repositories/NodeBotImageFileRepository';
+import { createCdpTabMeetingRecorder } from './createCdpTabMeetingRecorder';
 
 const parseArguments = (
   argv: string[],
@@ -202,6 +212,7 @@ const main = async (): Promise<void> => {
       }
       facilitatorConfig = parseFacilitatorConfig(
         JSON.parse(readFileSync(facilitatorConfigPath, 'utf8')),
+        new NodeBotImageFileRepository(),
       );
     } catch (error) {
       process.stderr.write(
@@ -298,16 +309,33 @@ const main = async (): Promise<void> => {
     jsonlPath,
     textPath,
     transcriptPath,
+    {
+      printUtterances: !voiceConsentOptions.enabled,
+      writeCaptionsToTranscript: !voiceConsentOptions.enabled,
+    },
   );
   const voiceAudioDevices = runPlan.usesVirtualAudioDevices
     ? await new PipeWireVoiceAudioDeviceRepository(
         nodeCommandRunner,
+        new RealSleeper(),
+        () => Date.now(),
       ).ensureVirtualDevices()
     : undefined;
   const launchOptions: PlaywrightMeetSessionOptions = {
     headful,
+    chromeCdpEndpoint: environmentVariableReader.read(
+      'MEET_CHROME_CDP_ENDPOINT',
+    ),
     screenshotDir,
     voiceAudioDevices,
+    facilitatorName: facilitatorConfig?.facilitatorName,
+    companyName: facilitatorConfig?.companyName,
+    botImageDataUrl: facilitatorConfig?.botImagePath
+      ? toImageDataUrl(
+          new Uint8Array(readFileSync(facilitatorConfig.botImagePath)),
+          facilitatorConfig.botImagePath,
+        )
+      : null,
   };
   const meetSessionRepository = new PlaywrightMeetSessionRepository(
     transcriptRepository,
@@ -332,11 +360,17 @@ const main = async (): Promise<void> => {
 
   const actualRecorder =
     recording !== null && !preJoinOnly
-      ? new FfmpegMeetingRecorder(
-          new NodeRecordingProcessHost(),
-          transcriptRepository,
-          `meet-record-${process.pid}`,
-        )
+      ? launchOptions.chromeCdpEndpoint
+        ? createCdpTabMeetingRecorder({
+            pageGetter: () => meetSessionRepository.getPage(),
+            transcriptRepository,
+            voiceConsentEnabled: voiceConsentOptions.enabled,
+          })
+        : new FfmpegMeetingRecorder(
+            new NodeRecordingProcessHost(),
+            transcriptRepository,
+            `meet-record-${process.pid}`,
+          )
       : null;
   if (actualRecorder instanceof FfmpegMeetingRecorder) {
     launchOptions.headful = true;
@@ -356,6 +390,18 @@ const main = async (): Promise<void> => {
   transcriptRepository.event(`Persistent profile: ${account.profileDir}`);
 
   const control = { stopped: false };
+  const voiceSessionEventLog = new FileVoiceSessionEventRepository(
+    resolve(outDir, 'voice-session-events.jsonl'),
+  );
+  const conversationRecorder = new ConversationRecordUseCase({
+    repository: new FileConversationLogRepository(outDir),
+    screen: meetSessionRepository,
+    sessionEventLog: voiceSessionEventLog,
+    botSpeakerName: facilitatorConfig?.facilitatorName ?? 'Facilitator',
+    now: () => Date.now(),
+    log: (message) => transcriptRepository.event(message),
+    participantDirectory: meetSessionRepository,
+  });
   const onStopSignal = (): void => {
     if (control.stopped) {
       return;
@@ -380,11 +426,12 @@ const main = async (): Promise<void> => {
     );
     const discardOutput = async (): Promise<void> => {
       try {
-        await actualRecorder?.stop();
+        if (actualRecorder?.discard) await actualRecorder.discard();
+        else await actualRecorder?.stop();
       } catch (error: unknown) {
         transcriptRepository.event(`Recording stop failed: ${String(error)}`);
       }
-      if (recording !== null) {
+      if (recording !== null && actualRecorder?.discard === undefined) {
         rmSync(recording.outputFilePath, { force: true });
       }
       await transcriptRepository.discard();
@@ -415,10 +462,7 @@ const main = async (): Promise<void> => {
             }),
             logError: (message) => transcriptRepository.event(message),
             recordEvent: (event) =>
-              appendFileSync(
-                resolve(outDir, 'voice-session-events.jsonl'),
-                JSON.stringify({ atMs: Date.now(), ...event }) + '\n',
-              ),
+              voiceSessionEventLog.append({ atMs: Date.now(), ...event }),
           }),
           consentRecordRepository: new FileVoiceConsentRecordRepository(
             resolve(outDir, 'voice-consent.jsonl'),
@@ -431,6 +475,24 @@ const main = async (): Promise<void> => {
           onStopRequested: stopRecordingByVoice,
           agenda: flagString('voice-agenda') ?? undefined,
           facilitator: facilitatorConfig,
+          recorder:
+            actualRecorder !== null && recording !== null
+              ? {
+                  prepare: (
+                    actualRecorder as import('../../../domain/usecases/adapter-interfaces/MeetingRecorder').MeetingRecorder
+                  ).prepare
+                    ? () =>
+                        Promise.resolve(
+                          (
+                            actualRecorder as import('../../../domain/usecases/adapter-interfaces/MeetingRecorder').MeetingRecorder
+                          ).prepare?.(recording.outputFilePath),
+                        ).then(() => undefined)
+                    : undefined,
+                  start: () => actualRecorder.start(recording.outputFilePath),
+                }
+              : undefined,
+          conversationRecorder,
+          participantDirectory: meetSessionRepository,
         })
       : null;
   let exitCode = 0;
@@ -465,6 +527,8 @@ const main = async (): Promise<void> => {
       actualRecorder,
       new RecordingStopDecideUseCase(),
       runPlan.allowRejoin,
+      () => gate?.recordingClosingSpokenAtMs() ?? null,
+      voiceConsentOptions.enabled ? 1000 : null,
     );
     if (facilitatorConfig !== null) {
       const started = await waitUntilFacilitatorStart({
@@ -487,14 +551,18 @@ const main = async (): Promise<void> => {
                 `Facilitation failed: ${String(error)}`,
               );
             });
-          }, 1000);
+          }, FACILITATION_TICK_MS);
     const superviseResult = await supervise.run({ config });
-    if (recording !== null) {
-      process.stdout.write(
-        `Recording file: ${resolve(recording.outputFilePath)}\n`,
-      );
+    for (const line of describeSavedOutputs({
+      recordingPath:
+        recording === null ? null : resolve(recording.outputFilePath),
+      recordingExists:
+        recording !== null && existsSync(resolve(recording.outputFilePath)),
+      transcriptPath,
+      transcriptExists: existsSync(transcriptPath),
+    })) {
+      process.stdout.write(`${line}\n`);
     }
-    process.stdout.write(`Transcript file: ${transcriptPath}\n`);
     if (superviseResult.chatNoticeNotConfirmed) {
       process.stderr.write(
         'Chat notice not confirmed; recording was not started.\n',

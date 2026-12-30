@@ -7,9 +7,25 @@ const roleWithConfig = (config: FacilitatorConfig): string =>
   `あなたは${config.companyName}の会議の進行役、${config.facilitatorName}というロボットです。名乗るときは「${config.companyName}の${config.facilitatorName}です」と名乗り、人間であるとは名乗らないでください。`;
 
 const SHARED_RULES =
-  'ロボットかと聞かれたら、「はい、ロボットです」と答えてください。「次の質問を今すぐ一度だけ読み上げてください」と指示されたときだけ、その質問文を一度読み上げてください。それ以外では、進行役の名前で呼ばれたときだけ短く答え、それ以外は黙ってください。';
+  'ロボットかと聞かれたら、「はい、ロボットです」と答えてください。「次の質問を今すぐ一度だけ読み上げてください」と指示されたときだけ、その質問文を一度読み上げてください。質問が言い終わるまで答えず、相づちを言わないでください。名前を呼ばれただけのときや、話の途中の短い間では、返事も相づちもせず、質問や依頼を言い終わるまで待ってください。進行役の名前で呼ばれたときだけ短く答え、それ以外は黙ってください。';
+
+const japanTimeText = (atMs: number): string => {
+  const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
+  const hour = japanTime.getUTCHours();
+  const minutes = japanTime.getUTCMinutes();
+  const minutesText = minutes === 0 ? '' : `${minutes}分`;
+  const timeText =
+    hour === 12 && minutes === 0
+      ? '正午'
+      : `${hour < 12 ? '午前' : '午後'}${hour % 12}時${minutesText}`;
+  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${timeText}`;
+};
 
 export const buildFacilitatorInstructions = (
   config: FacilitatorConfig | null,
-): string =>
-  `${config === null ? ROLE_WITHOUT_CONFIG : roleWithConfig(config)}${SHARED_RULES}`;
+): string => {
+  if (config === null) return `${ROLE_WITHOUT_CONFIG}${SHARED_RULES}`;
+  const agenda = config.agenda.map((item) => item.title).join('、');
+  const currentAgenda = config.agenda[0]?.title ?? 'なし';
+  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+};

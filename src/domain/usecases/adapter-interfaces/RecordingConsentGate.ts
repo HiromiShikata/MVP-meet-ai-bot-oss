@@ -6,4 +6,6 @@ export type RecordingConsentScope =
 export interface RecordingConsentGate {
   requestRecordingConsent: () => Promise<RecordingConsentScope>;
   noteCaption: (line: TranscriptLine) => void;
+  noteRecordingStarted?: (atMs: number) => void;
+  prepareRecorder?: () => Promise<void>;
 }

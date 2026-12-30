@@ -11,17 +11,27 @@ import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/T
 export class FileTranscriptRepository implements TranscriptRepository {
   private readonly jsonlStream: WriteStream;
   private readonly textStream: WriteStream;
-  private readonly transcriptStream: WriteStream;
+  private readonly transcriptStream: WriteStream | null;
   private discarded = false;
 
   constructor(
     private readonly jsonlPath: string,
     private readonly textPath: string,
     private readonly transcriptFilePath: string,
+    private readonly options: {
+      printUtterances: boolean;
+      writeCaptionsToTranscript?: boolean;
+    } = {
+      printUtterances: true,
+    },
   ) {
-    closeSync(openSync(transcriptFilePath, 'a'));
     this.jsonlStream = createWriteStream(jsonlPath, { flags: 'a' });
     this.textStream = createWriteStream(textPath, { flags: 'a' });
+    if (options.writeCaptionsToTranscript === false) {
+      this.transcriptStream = null;
+      return;
+    }
+    closeSync(openSync(transcriptFilePath, 'a'));
     this.transcriptStream = createWriteStream(transcriptFilePath, {
       flags: 'a',
     });
@@ -33,8 +43,9 @@ export class FileTranscriptRepository implements TranscriptRepository {
     const humanReadable = `[${line.timestamp}] ${speakerLabel}${line.text}`;
     this.jsonlStream.write(`${JSON.stringify(line)}\n`);
     this.textStream.write(`${humanReadable}\n`);
-    this.transcriptStream.write(`${humanReadable}\n`);
-    process.stdout.write(`${humanReadable}\n`);
+    this.transcriptStream?.write(`${humanReadable}\n`);
+    if (this.options.printUtterances)
+      process.stdout.write(`${humanReadable}\n`);
   };
 
   event = (message: string): void => {
@@ -43,7 +54,8 @@ export class FileTranscriptRepository implements TranscriptRepository {
     const record = { timestamp, type: 'event', text: message };
     this.jsonlStream.write(`${JSON.stringify(record)}\n`);
     this.textStream.write(`[${timestamp}] (event) ${message}\n`);
-    process.stdout.write(`[${timestamp}] (event) ${message}\n`);
+    if (this.options.printUtterances)
+      process.stdout.write(`[${timestamp}] (event) ${message}\n`);
   };
 
   close = (): Promise<void> => (this.closing ??= this.endStreams());
@@ -53,7 +65,10 @@ export class FileTranscriptRepository implements TranscriptRepository {
   private endStreams = async (): Promise<void> => {
     await new Promise<void>((resolve) => this.jsonlStream.end(resolve));
     await new Promise<void>((resolve) => this.textStream.end(resolve));
-    await new Promise<void>((resolve) => this.transcriptStream.end(resolve));
+    await new Promise<void>((resolve) => {
+      if (this.transcriptStream === null) resolve();
+      else this.transcriptStream.end(resolve);
+    });
   };
 
   discard = async (): Promise<void> => {

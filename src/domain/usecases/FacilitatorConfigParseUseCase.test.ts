@@ -1,4 +1,5 @@
 import { parseFacilitatorConfig } from './FacilitatorConfigParseUseCase';
+import type { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 const validRaw = {
   facilitatorName: 'Facilitator',
@@ -11,9 +12,29 @@ const validRaw = {
   externalSpeakerNames: ['Guest Taro'],
 };
 
+const existingBotImagePaths = new Set([
+  '/images/bot.png',
+  '/images/bot.PNG',
+  '/images/bot.jpg',
+  '/images/bot.JpG',
+  '/images/bot.jpeg',
+  '/images/bot.JPEG',
+  '/images/bot.gif',
+  '/images/.png',
+  '/images/.bot.png',
+  '/images/..png',
+]);
+
+const botImageFileRepository: BotImageFileRepository = {
+  exists: (botImagePath) => existingBotImagePaths.has(botImagePath),
+};
+
+const parse = (raw: unknown) =>
+  parseFacilitatorConfig(raw, botImageFileRepository);
+
 describe('parseFacilitatorConfig', () => {
   it('parses a valid configuration and applies the default time announcements', () => {
-    const config = parseFacilitatorConfig(validRaw);
+    const config = parse(validRaw);
     expect(config).toEqual({
       facilitatorName: 'Facilitator',
       companyName: 'テスト株式会社',
@@ -116,11 +137,11 @@ describe('parseFacilitatorConfig', () => {
       'positive integer',
     ],
   ])('rejects %s', (_label, raw, message) => {
-    expect(() => parseFacilitatorConfig(raw)).toThrow(message);
+    expect(() => parse(raw)).toThrow(message);
   });
 
   it('accepts an empty external speaker list, which keeps recording from ever starting', () => {
-    const config = parseFacilitatorConfig({
+    const config = parse({
       ...validRaw,
       externalSpeakerNames: [],
     });
@@ -128,10 +149,36 @@ describe('parseFacilitatorConfig', () => {
   });
 
   it('sorts and de-duplicates configured time announcements, largest first', () => {
-    const config = parseFacilitatorConfig({
+    const config = parse({
       ...validRaw,
       timeAnnouncementMinutesBeforeEnd: [5, 10, 5, 2],
     });
     expect(config.timeAnnouncementMinutesBeforeEnd).toEqual([10, 5, 2]);
+  });
+
+  it.each([
+    ['lowercase png', '/images/bot.png'],
+    ['uppercase png', '/images/bot.PNG'],
+    ['lowercase jpg', '/images/bot.jpg'],
+    ['mixed-case jpg', '/images/bot.JpG'],
+    ['lowercase jpeg', '/images/bot.jpeg'],
+    ['uppercase jpeg', '/images/bot.JPEG'],
+    ['hidden png', '/images/.bot.png'],
+    ['double-dot png', '/images/..png'],
+  ])('accepts an existing %s bot image', (_label, botImagePath) => {
+    expect(parse({ ...validRaw, botImagePath }).botImagePath).toBe(
+      botImagePath,
+    );
+  });
+
+  it.each([
+    ['an existing unsupported extension', '/images/bot.gif'],
+    ['a missing file', '/images/missing.png'],
+    ['a non-string value', 42],
+    ['a basename consisting only of the extension', '/images/.png'],
+  ])('rejects %s as a bot image', (_label, botImagePath) => {
+    expect(() => parse({ ...validRaw, botImagePath })).toThrow(
+      'Facilitator config field "botImagePath" must be an existing PNG or JPEG file',
+    );
   });
 });

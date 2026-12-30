@@ -1,4 +1,4 @@
-import { Page } from 'playwright';
+import { chromium, Page } from 'playwright';
 import { GoogleCredential } from '../../domain/entities/GoogleCredential';
 import { EnvironmentVariableReader } from '../../domain/usecases/adapter-interfaces/EnvironmentVariableReader';
 import { TotpGenerator } from '../../domain/usecases/adapter-interfaces/TotpGenerator';
@@ -24,10 +24,14 @@ type FakePageState = {
   emailFillFailed?: boolean;
   postEmailFailureUrlReads?: number;
   captionRows?: { speaker: string | null; text: string }[];
+  participantNames?: string[];
+  activeSpeakerNames?: string[];
+  participantEvaluationCalls?: number;
   captionEvaluationError?: Error;
   captionEvaluationErrors?: Array<Error | null>;
   captionEvaluationCalls?: number;
   captionSettingsVisible?: boolean;
+  captionRegionVisible?: boolean;
   captionSelected?: boolean;
   captionOptionClickedAt?: number;
   captionSelectionCheckedAt?: number;
@@ -37,6 +41,27 @@ type FakePageState = {
   voiceTurnOnMicrophoneLabel?: string;
   voiceClicks?: string[];
   joinButtonLabels?: readonly string[];
+  waitForTimeoutCalls?: number[];
+  emailVisible?: boolean;
+  slowRedirectAfterMs?: number;
+  gotoResultUrl?: string;
+  waitedForTimeoutMs?: number;
+  gotoOptions?: unknown;
+  closeCalls?: number;
+  participantDom?: ParticipantDom;
+};
+
+type ParticipantDomNode = {
+  getAttribute: (name: string) => string | null;
+  querySelector: (selector: string) => ParticipantDomNode | null;
+  querySelectorAll: (selector: string) => ParticipantDomNode[];
+  attributes: Array<{ name: string; value: string }>;
+  className: string;
+  textContent: string;
+};
+
+type ParticipantDom = {
+  querySelectorAll: (selector: string) => ParticipantDomNode[];
 };
 
 class FakeLocator {
@@ -106,10 +131,30 @@ class FakeLocator {
 
   evaluateAll = async <Result>(
     callback: (elements: Array<{ innerText: string }>) => Result,
-  ): Promise<Result> =>
-    callback(
-      (this.state.joinButtonLabels ?? []).map((innerText) => ({ innerText })),
-    );
+  ): Promise<Result> => {
+    if (this.state.participantDom !== undefined) {
+      return callback(
+        this.state.participantDom.querySelectorAll(
+          this.selector,
+        ) as unknown as Array<{
+          innerText: string;
+        }>,
+      );
+    }
+    let names = this.state.joinButtonLabels ?? [];
+    if (
+      this.state.participantNames !== undefined &&
+      !this.selector.includes('join-button')
+    ) {
+      const callNumber = this.state.participantEvaluationCalls ?? 0;
+      this.state.participantEvaluationCalls = callNumber + 1;
+      names =
+        callNumber === 0
+          ? this.state.participantNames
+          : (this.state.activeSpeakerNames ?? []);
+    }
+    return callback(names.map((innerText) => ({ innerText })));
+  };
 
   nth = (index: number): FakeLocator =>
     new FakeLocator(this.state, `join-button-${index}`);
@@ -146,7 +191,7 @@ class FakeLocator {
       return this.state.passwordFilled !== null;
     }
     if (this.selector.includes('type="email"')) {
-      return true;
+      return this.state.emailVisible ?? true;
     }
     if (this.selector.includes('type="password"')) {
       return this.state.emailFilled !== null;
@@ -184,6 +229,13 @@ class FakeLocator {
     }
     if (this.selector.includes('Caption settings')) {
       return this.state.captionSettingsVisible ?? false;
+    }
+    if (
+      this.selector.includes('aria-label="字幕"') ||
+      this.selector.includes('aria-label="Captions"') ||
+      this.selector.includes('aria-label="Live captions"')
+    ) {
+      return this.state.captionRegionVisible ?? false;
     }
     if (this.selector.includes('マイクの使用')) {
       return (
@@ -229,13 +281,34 @@ class FakeLocator {
 class FakePage {
   constructor(readonly state: FakePageState) {}
 
-  goto = async (url: string): Promise<void> => {
+  goto = async (url: string, options?: unknown): Promise<void> => {
+    this.state.gotoOptions = options;
     if (!this.state.url.startsWith('https://myaccount.google.com/')) {
-      this.state.url = url;
+      const signedOutUrl =
+        url === 'https://myaccount.google.com/'
+          ? 'https://www.google.com/account/about/'
+          : url;
+      this.state.url = this.state.gotoResultUrl ?? signedOutUrl;
     }
   };
 
-  waitForTimeout = async (): Promise<void> => undefined;
+  close = async (): Promise<void> => {
+    this.state.closeCalls = (this.state.closeCalls ?? 0) + 1;
+  };
+
+  waitForTimeout = async (milliseconds?: number): Promise<void> => {
+    if (milliseconds !== undefined) {
+      this.state.waitForTimeoutCalls?.push(milliseconds);
+      this.state.waitedForTimeoutMs =
+        (this.state.waitedForTimeoutMs ?? 0) + milliseconds;
+      if (
+        this.state.slowRedirectAfterMs !== undefined &&
+        this.state.waitedForTimeoutMs >= this.state.slowRedirectAfterMs
+      ) {
+        this.state.url = 'https://myaccount.google.com/';
+      }
+    }
+  };
 
   screenshot = async (): Promise<void> => undefined;
 
@@ -252,7 +325,12 @@ class FakePage {
 
   keyboard = { press: async (): Promise<void> => undefined };
 
-  evaluate = async <Result>(pageFunction: () => Result): Promise<Result> => {
+  setViewportSize = async (): Promise<void> => undefined;
+
+  evaluate = async <Result, Argument>(
+    pageFunction: (argument: Argument) => Result,
+    argument: Argument,
+  ): Promise<Result> => {
     this.state.captionEvaluationCalls =
       (this.state.captionEvaluationCalls ?? 0) + 1;
     if (this.state.captionEvaluationErrors?.length) {
@@ -264,10 +342,30 @@ class FakePage {
     if (this.state.captionEvaluationError) {
       throw this.state.captionEvaluationError;
     }
+    if (this.state.participantNames !== undefined) {
+      const callNumber = this.state.participantEvaluationCalls ?? 0;
+      this.state.participantEvaluationCalls = callNumber + 1;
+      return (
+        callNumber === 0
+          ? this.state.participantNames
+          : (this.state.activeSpeakerNames ?? [])
+      ) as Result;
+    }
+    if (this.state.participantDom !== undefined) {
+      const globalRecord = globalThis as Record<string, unknown>;
+      const previousDocument = globalRecord.document;
+      globalRecord.document = this.state.participantDom;
+      try {
+        return pageFunction(argument);
+      } finally {
+        if (previousDocument === undefined) delete globalRecord.document;
+        else globalRecord.document = previousDocument;
+      }
+    }
     if (this.state.captionRows) {
       return this.state.captionRows as Result;
     }
-    return pageFunction();
+    return pageFunction(undefined as Argument);
   };
 }
 
@@ -284,6 +382,9 @@ const createRepository = (
     micSinkName: string;
     micCaptureSourceName: string;
   },
+  repositoryOptions: Partial<
+    ConstructorParameters<typeof PlaywrightMeetSessionRepository>[3]
+  > = {},
 ): PlaywrightMeetSessionRepository => {
   const environmentVariableReader: EnvironmentVariableReader = {
     read: () => null,
@@ -292,7 +393,12 @@ const createRepository = (
     transcriptRepository,
     totpGenerator,
     environmentVariableReader,
-    { headful: false, screenshotDir: '/tmp', voiceAudioDevices },
+    {
+      headful: false,
+      screenshotDir: '/tmp',
+      voiceAudioDevices,
+      ...repositoryOptions,
+    },
   );
   (repository as unknown as { page: Page }).page = page as unknown as Page;
   return repository;
@@ -415,6 +521,206 @@ describe('PlaywrightMeetSessionRepository voice consent joins', () => {
 
     expect(actions).toEqual([]);
     expect(state.voiceClicks).toEqual(['このデバイスでも参加']);
+  });
+});
+
+describe('PlaywrightMeetSessionRepository recording screen presenter', () => {
+  it('reads the notranslate name from each participant tile and ignores the bot tile controls', async () => {
+    const node = (
+      participantId: string,
+      name: string,
+      attributes: Array<{ name: string; value: string }> = [],
+    ): ParticipantDomNode => ({
+      getAttribute: (attributeName) =>
+        attributeName === 'data-participant-id'
+          ? participantId
+          : (attributes.find((attribute) => attribute.name === attributeName)
+              ?.value ?? null),
+      querySelector: (selector) =>
+        selector === '.notranslate'
+          ? {
+              getAttribute: () => null,
+              querySelector: () => null,
+              querySelectorAll: () => [],
+              attributes: [],
+              className: 'notranslate',
+              textContent: name,
+            }
+          : selector === '[aria-label]' && attributes.length > 0
+            ? {
+                getAttribute: (attributeName) =>
+                  attributes.find(
+                    (attribute) => attribute.name === attributeName,
+                  )?.value ?? null,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                attributes,
+                className: '',
+                textContent: '',
+              }
+            : null,
+      querySelectorAll: (selector) =>
+        selector === 'button' && attributes.length > 0
+          ? [
+              {
+                getAttribute: (attributeName) =>
+                  attributes.find(
+                    (attribute) => attribute.name === attributeName,
+                  )?.value ?? null,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                attributes,
+                className: 'button',
+                textContent: '',
+              },
+            ]
+          : selector === '*'
+            ? [
+                {
+                  getAttribute: () => null,
+                  querySelector: () => null,
+                  querySelectorAll: () => [],
+                  attributes: [],
+                  className: 'notranslate',
+                  textContent: name,
+                },
+              ]
+            : [],
+      attributes,
+      className: '',
+      textContent: '',
+    });
+    const state: FakePageState = {
+      url: 'https://meet.google.com/abc-defg-hij',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      participantDom: {
+        querySelectorAll: (selector) =>
+          selector === '[data-participant-id]'
+            ? [
+                node('bot-tile', 'Example Bot', [
+                  { name: 'aria-label', value: '背景とエフェクト' },
+                ]),
+                node('guest-tile', 'Example Bot'),
+              ]
+            : [],
+      },
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await expect(
+      (
+        repository as unknown as {
+          listOtherParticipantNames: () => Promise<string[]>;
+          listActiveSpeakerNames: () => Promise<string[]>;
+        }
+      ).listOtherParticipantNames(),
+    ).resolves.toEqual(['Example Bot']);
+    await expect(
+      (
+        repository as unknown as {
+          listOtherParticipantNames: () => Promise<string[]>;
+          listActiveSpeakerNames: () => Promise<string[]>;
+        }
+      ).listActiveSpeakerNames(),
+    ).resolves.toEqual([]);
+  });
+
+  it('updates the recording caption and active-speaker frame through the page', async () => {
+    const calls = {
+      caption: jest.fn(),
+      activeSpeaker: jest.fn(),
+    };
+    const page = {
+      evaluate: async <Result, Argument>(
+        pageFunction: (argument: Argument) => Result,
+        argument: Argument,
+      ): Promise<Result> => pageFunction(argument),
+    };
+    const originalWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      __setRecordingCaption: calls.caption,
+      __setRecordingActiveSpeaker: calls.activeSpeaker,
+    };
+    try {
+      const repository = createRepository(page as unknown as FakePage, {
+        generate: () => '654321',
+      });
+      const presenter = repository as unknown as {
+        showCaption: (caption: {
+          speakerName: string;
+          text: string;
+        }) => Promise<void>;
+        showActiveSpeaker: (speakerName: string | null) => Promise<void>;
+      };
+
+      await presenter.showCaption({ speakerName: '山田', text: '質問です' });
+      await presenter.showActiveSpeaker('山田');
+      await presenter.showActiveSpeaker(null);
+
+      expect(calls.caption).toHaveBeenCalledWith('山田', '質問です');
+      expect(calls.activeSpeaker).toHaveBeenNthCalledWith(1, '山田');
+      expect(calls.activeSpeaker).toHaveBeenNthCalledWith(2, null);
+    } finally {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+    }
+  });
+
+  it('uses the configured facilitator name and company when applying the recording layout', async () => {
+    let script = '';
+    const page = {
+      evaluate: async (
+        _pageFunction: unknown,
+        argument: string,
+      ): Promise<void> => {
+        script = argument;
+      },
+    };
+    const repository = createRepository(
+      page as unknown as FakePage,
+      { generate: () => '654321' },
+      undefined,
+      undefined,
+      { facilitatorName: '案内役', companyName: 'サンプル製作所' },
+    );
+
+    await repository.applyRecordingLayout();
+
+    expect(script).toContain('案内役');
+    expect(script).toContain('サンプル製作所');
+  });
+
+  it('does not retain the old multi-second fixed waits while enabling captions', async () => {
+    const state: FakePageState = {
+      url: '',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      captionSettingsVisible: true,
+      captionSelected: true,
+      waitForTimeoutCalls: [],
+    };
+    installCaptionLanguageDocument('english', 'Japanese', true, state);
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await repository.enableJapaneseCaptions();
+
+    expect(
+      state.waitForTimeoutCalls?.every((milliseconds) => milliseconds <= 100),
+    ).toBe(true);
   });
 });
 
@@ -1611,6 +1917,7 @@ describe('PlaywrightMeetSessionRepository session safeguards', () => {
       authenticatorSelected: false,
       captionSettingsVisible: true,
       captionSelected: false,
+      captionRegionVisible: true,
     };
     const events: string[] = [];
     installCaptionLanguageDocument('english', 'Japanese', true, state, 50);
@@ -2099,5 +2406,334 @@ describe('PlaywrightMeetSessionRepository admission', () => {
     ) as unknown as Page;
 
     await expect(repository.waitForAdmission(10)).resolves.toBe(expected);
+  });
+});
+
+describe('CDP tab launch and sign-in navigation contract', () => {
+  it('ends sign-in readiness navigation once the destination is committed', async () => {
+    const state: FakePageState = {
+      url: 'https://myaccount.google.com/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const page = new FakePage(state);
+    const repository = createRepository(page, { generate: () => '654321' });
+    await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: null,
+      totpSecret: null,
+    });
+    expect(state.gotoOptions).toEqual({
+      waitUntil: 'commit',
+      timeout: 60000,
+    });
+  });
+
+  it('does not type credentials into attached Chrome when the settled account URL is signed out', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://www.google.com/account/about/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      emailVisible: true,
+    };
+    const events: string[] = [];
+    const repository = createRepository(
+      new FakePage(state),
+      { generate: () => '654321' },
+      { writeLine: () => undefined, event: (message) => events.push(message) },
+      undefined,
+      { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+    );
+
+    const result = await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: 'password',
+      totpSecret: 'totp-secret',
+    });
+
+    expect(String(result)).toBe('not-signed-in');
+    expect(state.emailFilled).toBeNull();
+    expect(state.passwordFilled).toBeNull();
+    expect(events.join('\n')).toContain('not signed in');
+  });
+
+  const signInFormPaths = [
+    '/v3/signin/identifier',
+    '/v3/signin/accountchooser',
+    '/v3/signin/confirmidentifier',
+    '/v3/signin/challenge/password',
+  ];
+
+  it.each(signInFormPaths)(
+    'reports a settled sign-in form page as signed out within 3500 ms: %s',
+    async (path) => {
+      const state: FakePageState = {
+        url: '',
+        gotoResultUrl: `https://accounts.google.com${path}`,
+        emailFilled: null,
+        passwordFilled: null,
+        totpFilled: null,
+        clickedLabels: [],
+        passwordSubmitted: false,
+        tryAnotherWaySelected: false,
+        authenticatorSelected: false,
+        waitForTimeoutCalls: [],
+      };
+      const repository = createRepository(
+        new FakePage(state),
+        { generate: () => '654321' },
+        undefined,
+        undefined,
+        { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+      );
+
+      const result = await repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: 'password',
+        totpSecret: 'totp-secret',
+      });
+
+      expect(result).toBe('not-signed-in');
+      expect(state.emailFilled).toBeNull();
+      expect(state.passwordFilled).toBeNull();
+      expect(state.waitedForTimeoutMs).toBeLessThanOrEqual(3500);
+    },
+  );
+
+  it('recognizes a sign-in form redirect to the account page without typing', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://accounts.google.com/v3/signin/identifier',
+      slowRedirectAfterMs: 2000,
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      waitForTimeoutCalls: [],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    const result = await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: 'password',
+      totpSecret: 'totp-secret',
+    });
+
+    expect(result).toBe('already-signed-in');
+    expect(state.emailFilled).toBeNull();
+    expect(state.passwordFilled).toBeNull();
+    expect(state.waitedForTimeoutMs).toBeLessThanOrEqual(3500);
+  });
+
+  it('waits through a signed-in redirect of more than ten seconds in attached Chrome', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://accounts.google.com/CheckCookie',
+      slowRedirectAfterMs: 12000,
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const repository = createRepository(
+      new FakePage(state),
+      { generate: () => '654321' },
+      undefined,
+      undefined,
+      { chromeCdpEndpoint: 'http://127.0.0.1:9222' },
+    );
+
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: null,
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
+  });
+
+  it('keeps the launched-Chrome credential flow after a signed-in account redirect', async () => {
+    const state: FakePageState = {
+      url: '',
+      gotoResultUrl: 'https://myaccount.google.com/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: 'password',
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
+    expect(state.emailFilled).toBeNull();
+  });
+
+  it('waits through a slow signed-in redirect before filling the email field', async () => {
+    const state: FakePageState = {
+      url: 'https://accounts.google.com/signin',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      emailVisible: false,
+      emailFillError: true,
+      slowRedirectAfterMs: 10000,
+      waitForTimeoutCalls: [],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: null,
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
+    expect(state.waitedForTimeoutMs).toBeGreaterThanOrEqual(10000);
+  });
+
+  it('creates a new-window meeting page, installs routing, reuses the connection, and closes only that page', async () => {
+    const page = new FakePage({
+      url: '',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    });
+    const targetIds = ['meeting-target-1', 'meeting-target-2'];
+    let targetIndex = 0;
+    const browserSession = {
+      send: jest.fn(async (method: string, parameters: unknown) => {
+        expect(method).toBe('Target.createTarget');
+        expect(parameters).toEqual({ url: 'about:blank', newWindow: true });
+        return { targetId: targetIds[targetIndex] };
+      }),
+      detach: jest.fn(async () => undefined),
+    };
+    const pageSession = {
+      send: jest.fn(async (method: string) => {
+        expect(method).toBe('Target.getTargetInfo');
+        return { targetInfo: { targetId: targetIds[targetIndex] } };
+      }),
+      detach: jest.fn(async () => undefined),
+    };
+    const context = {
+      pages: jest.fn(() => [page]),
+      newCDPSession: jest.fn(async () => pageSession),
+    };
+    const browser = {
+      contexts: jest.fn(() => [context]),
+      close: jest.fn(),
+      isConnected: jest.fn(() => true),
+      newBrowserCDPSession: jest.fn(async () => browserSession),
+    };
+    const connect = jest
+      .spyOn(chromium, 'connectOverCDP')
+      .mockResolvedValue(browser as never);
+    const repository = new PlaywrightMeetSessionRepository(
+      { writeLine: () => undefined, event: () => undefined },
+      { generate: () => '654321' },
+      { read: () => null },
+      {
+        headful: false,
+        screenshotDir: '/tmp',
+        chromeCdpEndpoint: 'http://127.0.0.1:9222',
+      },
+    );
+    const installAudioRouting = jest
+      .spyOn(
+        repository as unknown as {
+          installAudioRouting: (page: Page) => Promise<void>;
+        },
+        'installAudioRouting',
+      )
+      .mockResolvedValue(undefined);
+    await repository.launch('/unused', null);
+    await repository.launch('/unused', null);
+    expect(connect).toHaveBeenCalledWith('http://127.0.0.1:9222');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(1);
+    expect(browserSession.send).toHaveBeenCalledTimes(1);
+    expect(installAudioRouting).toHaveBeenCalledWith(page);
+    await repository.close();
+    expect(page.state.closeCalls).toBe(1);
+    expect(browser.close).not.toHaveBeenCalled();
+    targetIndex = 1;
+    await repository.launch('/unused', null);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(2);
+    connect.mockRestore();
+  });
+
+  it('does not close the user Chrome context when opening the meeting window fails in attach mode', async () => {
+    const context = {
+      pages: jest.fn(() => []),
+      close: jest.fn(),
+    };
+    const browserSession = {
+      send: jest.fn().mockRejectedValue(new Error('Target creation failed')),
+    };
+    const browser = {
+      contexts: jest.fn(() => [context]),
+      isConnected: jest.fn(() => true),
+      newBrowserCDPSession: jest.fn(async () => browserSession),
+    };
+    const connect = jest
+      .spyOn(chromium, 'connectOverCDP')
+      .mockResolvedValue(browser as never);
+    const repository = new PlaywrightMeetSessionRepository(
+      { writeLine: () => undefined, event: () => undefined },
+      { generate: () => '654321' },
+      { read: () => null },
+      {
+        headful: false,
+        screenshotDir: '/tmp',
+        chromeCdpEndpoint: 'http://127.0.0.1:9222',
+      },
+    );
+
+    await expect(repository.launch('/unused', null)).rejects.toThrow(
+      'Target creation failed',
+    );
+    await repository.close();
+
+    expect(context.close).not.toHaveBeenCalled();
+    connect.mockRestore();
   });
 });

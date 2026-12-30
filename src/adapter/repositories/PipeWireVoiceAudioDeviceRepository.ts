@@ -2,6 +2,7 @@ import {
   VoiceAudioDeviceRepository,
   VoiceAudioDevices,
 } from '../../domain/usecases/adapter-interfaces/VoiceAudioDeviceRepository';
+import { Sleeper } from '../../domain/usecases/adapter-interfaces/Sleeper';
 
 export const parsePipeWireNodeNames = (pwDumpJson: string): string[] => {
   const entries: unknown = JSON.parse(pwDumpJson);
@@ -26,7 +27,43 @@ export class PipeWireVoiceAudioDeviceRepository implements VoiceAudioDeviceRepos
       command: string,
       args: string[],
     ) => Promise<{ exitCode: number; stdout: string; stderr: string }>,
+    readonly sleeper: Sleeper,
+    readonly readNowMilliseconds: () => number,
   ) {}
+
+  private waitForPorts = async (
+    requiredPorts: string[],
+    creationFailures: string[],
+  ) => {
+    const startedAtMilliseconds = this.readNowMilliseconds();
+    while (true) {
+      const result = await this.runCommand('pw-link', ['--output', '--input']);
+      if (result.exitCode !== 0) {
+        throw new Error(
+          [`pw-link failed: ${result.stderr}`, ...creationFailures].join('\n'),
+        );
+      }
+      const availablePorts = new Set(
+        result.stdout
+          .split(/\r?\n/)
+          .map((port) => port.trim())
+          .filter((port) => port !== ''),
+      );
+      const missingPorts = requiredPorts.filter(
+        (port) => !availablePorts.has(port),
+      );
+      if (missingPorts.length === 0) return;
+      if (this.readNowMilliseconds() - startedAtMilliseconds >= 10000) {
+        throw new Error(
+          [
+            `PipeWire ports did not appear within 10 seconds: ${missingPorts.join(', ')}`,
+            ...creationFailures,
+          ].join('\n'),
+        );
+      }
+      await this.sleeper.sleep(100);
+    }
+  };
 
   ensureVirtualDevices = async (): Promise<VoiceAudioDevices> => {
     const dump = await this.runCommand('pw-dump', []);
@@ -52,13 +89,18 @@ export class PipeWireVoiceAudioDeviceRepository implements VoiceAudioDeviceRepos
         creationFailures.push(`pw-cli failed: ${result.stderr} (${name})`);
       }
     }
-    for (const args of [
+    const links = [
       ['meet_speaker:monitor_FL', 'meet_speaker_source:input_FL'],
       ['meet_speaker:monitor_FR', 'meet_speaker_source:input_FR'],
       ['meet_mic:monitor_FL', 'meet_mic_source:input_FL'],
       ['meet_mic:monitor_FR', 'meet_mic_source:input_FR'],
-    ]) {
-      const result = await this.runCommand('pw-link', args);
+    ] as const;
+    await this.waitForPorts(
+      links.flatMap((link) => link),
+      creationFailures,
+    );
+    for (const args of links) {
+      const result = await this.runCommand('pw-link', [...args]);
       if (result.exitCode !== 0 && !result.stderr.includes('File exists')) {
         throw new Error(
           [`pw-link failed: ${result.stderr}`, ...creationFailures].join('\n'),

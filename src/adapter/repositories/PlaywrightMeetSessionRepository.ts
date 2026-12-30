@@ -1,5 +1,5 @@
 import { join } from 'path';
-import { BrowserContext, chromium, Page } from 'playwright';
+import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { GoogleCredential } from '../../domain/entities/GoogleCredential';
 import { MeetControlsState } from '../../domain/entities/MeetControlsState';
 import { TranscriptLine } from '../../domain/entities/TranscriptLine';
@@ -20,6 +20,9 @@ import {
   parseOtherParticipantCountFromPreJoinText,
 } from './MeetParticipantTextParser';
 import { VoiceAudioDevices } from '../../domain/usecases/adapter-interfaces/VoiceAudioDeviceRepository';
+import { buildRecordingOverlayScript } from './buildRecordingOverlayScript';
+import { RecordingScreenPresenter } from '../../domain/usecases/adapter-interfaces/RecordingScreenPresenter';
+import { MeetParticipantDirectory } from '../../domain/usecases/adapter-interfaces/MeetParticipantDirectory';
 
 const EXISTING_DEVICE_LABELS = [
   'このデバイスでも参加',
@@ -61,10 +64,33 @@ export type PlaywrightMeetSessionOptions = {
   screenshotDir: string;
   launchEnvironment?: Record<string, string>;
   voiceAudioDevices?: VoiceAudioDevices;
+  facilitatorName?: string;
+  companyName?: string;
+  botImageDataUrl?: string | null;
+  chromeCdpEndpoint?: string | null;
 };
 
-export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
+const SIGN_IN_POLL_MS = 500;
+const SIGN_IN_DESTINATION_SETTLE_MS = 1000;
+const SIGN_IN_FORM_SETTLE_MS = 3000;
+const SIGN_IN_PAGE_SETTLE_MS = 15000;
+const SIGN_IN_REDIRECT_LIMIT_MS = 30000;
+const SIGN_IN_FORM_PATH_PREFIXES = [
+  '/v3/signin/identifier',
+  '/v3/signin/accountchooser',
+  '/v3/signin/confirmidentifier',
+  '/v3/signin/challenge/',
+] as const;
+
+export class PlaywrightMeetSessionRepository
+  implements
+    MeetSessionRepository,
+    RecordingScreenPresenter,
+    MeetParticipantDirectory
+{
+  private browser: Browser | null = null;
   private context: BrowserContext | null = null;
+  private connectedOverCdp = false;
   private page: Page | null = null;
   private captionTimer: ReturnType<typeof setInterval> | null = null;
   private captionTracker: CaptionRowTracker | null = null;
@@ -85,12 +111,50 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     profileDir: string,
     profileDirectoryName: string | null,
   ): Promise<void> => {
+    const endpoint = this.options.chromeCdpEndpoint;
+    if (endpoint) {
+      if (!this.browser || !this.browser.isConnected())
+        this.browser = await chromium.connectOverCDP(endpoint);
+      this.context = this.browser.contexts()[0];
+      if (!this.context)
+        throw new Error('Connected Chrome has no browser context');
+      this.connectedOverCdp = true;
+      if (this.page && !this.page.isClosed?.()) return;
+      const browserSession = await this.browser.newBrowserCDPSession();
+      const { targetId } = await browserSession.send('Target.createTarget', {
+        url: 'about:blank',
+        newWindow: true,
+      });
+      await browserSession.detach();
+      const deadline = Date.now() + 60000;
+      let meetingPage: Page | null = null;
+      while (Date.now() < deadline) {
+        for (const page of this.context.pages()) {
+          const pageSession = await this.context.newCDPSession(page);
+          try {
+            const targetInfo = await pageSession.send('Target.getTargetInfo');
+            if (targetInfo.targetInfo.targetId === targetId) {
+              meetingPage = page;
+              break;
+            }
+          } finally {
+            await pageSession.detach();
+          }
+        }
+        if (meetingPage) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!meetingPage)
+        throw new Error(`Created Chrome target was not found: ${targetId}`);
+      this.page = meetingPage;
+      await this.installAudioRouting(meetingPage);
+      return;
+    }
     const removedLocks = releaseStaleChromeProfileLocks(profileDir);
-    for (const lockName of removedLocks) {
+    for (const lockName of removedLocks)
       this.transcriptRepository.event(
         `Removed stale profile lock: ${lockName}`,
       );
-    }
     const args = [
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
@@ -98,20 +162,17 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
       '--no-sandbox',
       '--hide-crash-restore-bubble',
     ];
-    if (profileDirectoryName !== null) {
+    if (profileDirectoryName !== null)
       args.push(`--profile-directory=${profileDirectoryName}`);
-    }
     const hasLaunchEnvironment =
       Object.keys(this.options.launchEnvironment ?? {}).length > 0;
-    if (hasLaunchEnvironment) {
+    if (hasLaunchEnvironment)
       args.push('--window-position=0,0', '--window-size=1280,720');
-    }
     const fakeAudioWav = this.environmentVariableReader.read(
       'MEET_FAKE_AUDIO_WAV',
     );
-    if (fakeAudioWav) {
+    if (fakeAudioWav)
       args.push(`--use-file-for-fake-audio-capture=${fakeAudioWav}%noloop`);
-    }
     this.context = await chromium.launchPersistentContext(profileDir, {
       headless: !this.options.headful,
       args,
@@ -129,6 +190,54 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
       origin: 'https://meet.google.com',
     });
     this.page = await this.context.newPage();
+  };
+  applyRecordingLayout = async (): Promise<void> => {
+    const page = this.requirePage();
+    if (typeof page.setViewportSize === 'function')
+      await page.setViewportSize({ width: 1280, height: 720 });
+    const script = buildRecordingOverlayScript({
+      facilitatorName: this.options.facilitatorName ?? '進行役',
+      companyName: this.options.companyName ?? '',
+      botImageDataUrl: this.options.botImageDataUrl ?? null,
+      overlayIdAttribute: 'recording-overlay',
+    });
+    await page.evaluate((overlayScript) => {
+      new Function(overlayScript)();
+    }, script);
+  };
+
+  showCaption = async ({
+    speakerName,
+    text,
+  }: Parameters<RecordingScreenPresenter['showCaption']>[0]): Promise<void> => {
+    const page = this.requirePage();
+    const displayName = this.toRecordingSpeakerName(speakerName);
+    await page.evaluate(
+      ({ displayName, text }) => {
+        const recordingWindow = window as Window & {
+          __setRecordingCaption?: (speaker: string, caption: string) => void;
+        };
+        recordingWindow.__setRecordingCaption?.(displayName, text);
+      },
+      { displayName, text },
+    );
+  };
+
+  showActiveSpeaker = async (speakerName: string | null): Promise<void> => {
+    const page = this.requirePage();
+    const displayName = speakerName
+      ? this.toRecordingSpeakerName(speakerName)
+      : null;
+    await page.evaluate((name) => {
+      const recordingWindow = window as Window & {
+        __setRecordingActiveSpeaker?: (speaker: string | null) => void;
+        __setRecordingSpeaker?: (speaker: string | null) => void;
+      };
+      (
+        recordingWindow.__setRecordingActiveSpeaker ??
+        recordingWindow.__setRecordingSpeaker
+      )?.(name);
+    }, displayName);
   };
 
   private installAudioRouting = async (page: Page): Promise<void> => {
@@ -307,36 +416,85 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     }, this.options.voiceAudioDevices ?? null);
   };
 
+  private waitForSignInDestination = async (page: Page): Promise<URL> => {
+    let previousUrl = page.url();
+    let unchangedMs = 0;
+    for (let waitedMs = 0; waitedMs < SIGN_IN_REDIRECT_LIMIT_MS;) {
+      await page.waitForTimeout(SIGN_IN_POLL_MS);
+      waitedMs += SIGN_IN_POLL_MS;
+      const currentUrl = page.url();
+      unchangedMs =
+        currentUrl === previousUrl ? unchangedMs + SIGN_IN_POLL_MS : 0;
+      previousUrl = currentUrl;
+      const { hostname, pathname } = new URL(currentUrl);
+      const decided =
+        hostname === 'myaccount.google.com' ||
+        pathname.startsWith('/account/about');
+      const signInForm =
+        hostname === 'accounts.google.com' &&
+        SIGN_IN_FORM_PATH_PREFIXES.some((prefix) =>
+          pathname.startsWith(prefix),
+        );
+      if (
+        unchangedMs >=
+        (decided
+          ? SIGN_IN_DESTINATION_SETTLE_MS
+          : signInForm
+            ? SIGN_IN_FORM_SETTLE_MS
+            : SIGN_IN_PAGE_SETTLE_MS)
+      )
+        break;
+    }
+    return new URL(previousUrl);
+  };
+
   signInIfNeeded = async (
     credential: GoogleCredential,
   ): Promise<MeetSignInResult> => {
     const page = this.requirePage();
+    await page.goto('https://myaccount.google.com/', {
+      waitUntil: 'commit',
+      timeout: 60000,
+    });
+    const destinationUrl = await this.waitForSignInDestination(page);
+    if (destinationUrl.hostname === 'myaccount.google.com') {
+      this.transcriptRepository.event(
+        'Google session already active; skipping sign-in.',
+      );
+      return 'already-signed-in';
+    }
+    if (this.options.chromeCdpEndpoint) {
+      this.transcriptRepository.event(
+        'Google account is not signed in on the attached Chrome session.',
+      );
+      return 'not-signed-in';
+    }
     await page.goto(
       'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&flowEntry=ServiceLogin',
-      { waitUntil: 'load', timeout: 60000 },
+      { waitUntil: 'commit', timeout: 60000 },
     );
-    await page.waitForTimeout(3000);
-    if (this.looksSignedIn(page.url())) {
-      this.transcriptRepository.event(
-        'Google session already active; skipping sign-in.',
-      );
-      return 'already-signed-in';
-    }
-    await page.waitForTimeout(1500);
-    if (this.looksSignedIn(page.url())) {
-      this.transcriptRepository.event(
-        'Google session already active; skipping sign-in.',
-      );
-      return 'already-signed-in';
-    }
-
     const emailInput = page
       .locator(
         'input[type="email"], input[name="identifier"], input[autocomplete="username"], input[autocomplete="email"]',
       )
       .first();
+    let emailVisible = false;
+    for (let waitedMs = 0; waitedMs <= 60000; waitedMs += 500) {
+      if (new URL(page.url()).hostname === 'myaccount.google.com') {
+        this.transcriptRepository.event(
+          'Google session already active; skipping sign-in.',
+        );
+        return 'already-signed-in';
+      }
+      if (await emailInput.isVisible()) {
+        emailVisible = true;
+        break;
+      }
+      if (waitedMs === 60000) break;
+      await page.waitForTimeout(500);
+    }
     try {
-      await emailInput.waitFor({ state: 'visible', timeout: 8000 });
+      if (!emailVisible) throw new Error('Email input did not become visible');
       await emailInput.fill(credential.email);
       await page
         .locator(
@@ -345,7 +503,7 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         .first()
         .click();
     } catch (error) {
-      if (this.looksSignedIn(page.url())) {
+      if (new URL(page.url()).hostname === 'myaccount.google.com') {
         this.transcriptRepository.event(
           'Google session already active; skipping sign-in.',
         );
@@ -760,13 +918,11 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     const page = this.requirePage();
     if (!(await this.captionRegionPresent())) {
       const clicked = await this.clickFirstByText(CAPTION_TOGGLE_LABELS, 5000);
-      await page.waitForTimeout(1500);
       if (clicked && (await this.captionRegionPresent())) {
         this.transcriptRepository.event(`Captions enabled via "${clicked}".`);
       } else {
         await page.keyboard.press('Escape').catch(() => undefined);
         await page.keyboard.press('c').catch(() => undefined);
-        await page.waitForTimeout(1500);
         this.transcriptRepository.event(
           (await this.captionRegionPresent())
             ? 'Captions enabled via keyboard shortcut "c".'
@@ -774,7 +930,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         );
       }
     }
-    await page.waitForTimeout(2000);
     await this.setCaptionLanguageJapanese();
   };
 
@@ -818,6 +973,82 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     }
   };
 
+  listOtherParticipantNames = async (): Promise<string[]> => {
+    try {
+      const page = this.requirePage();
+      return await page.evaluate(() => {
+        const tiles = Array.from(
+          document.querySelectorAll('[data-participant-id]'),
+        );
+        const names: string[] = [];
+        const botTileIds = new Set(
+          tiles
+            .filter((tile) =>
+              /背景とエフェクト|background and effects/i.test(
+                `${tile.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''} ${tile.querySelector('[aria-label]')?.textContent ?? ''}`,
+              ),
+            )
+            .map((tile) => tile.getAttribute('data-participant-id')),
+        );
+        for (const tile of tiles) {
+          if (botTileIds.has(tile.getAttribute('data-participant-id')))
+            continue;
+          const name =
+            tile.querySelector('.notranslate')?.textContent?.trim() ?? '';
+          if (name && !names.includes(name)) names.push(name);
+        }
+        return names;
+      });
+    } catch (error) {
+      this.transcriptRepository.event(
+        `Participant name DOM read failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+  };
+
+  listActiveSpeakerNames = async (): Promise<string[]> => {
+    try {
+      const page = this.requirePage();
+      return await page.evaluate(() => {
+        const tiles = Array.from(
+          document.querySelectorAll('[data-participant-id]'),
+        );
+        const names: string[] = [];
+        const botTileIds = new Set(
+          tiles
+            .filter((tile) =>
+              /背景とエフェクト|background and effects/i.test(
+                `${tile.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''} ${tile.querySelector('[aria-label]')?.textContent ?? ''}`,
+              ),
+            )
+            .map((tile) => tile.getAttribute('data-participant-id')),
+        );
+        for (const tile of tiles) {
+          if (botTileIds.has(tile.getAttribute('data-participant-id')))
+            continue;
+          const attributes = Array.from(tile.attributes)
+            .map((attribute) => `${attribute.name}=${attribute.value}`)
+            .join(' ');
+          const isSpeaking =
+            /(?:speaking|is-speaking|話しています|発言中)/i.test(attributes) ||
+            tile.className.toString().match(/speaking|active-speaker/i) !==
+              null;
+          if (!isSpeaking) continue;
+          const name =
+            tile.querySelector('.notranslate')?.textContent?.trim() ?? '';
+          if (name && !names.includes(name)) names.push(name);
+        }
+        return names;
+      });
+    } catch (error) {
+      this.transcriptRepository.event(
+        `Active speaker DOM read failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+  };
+
   close = async (): Promise<void> => {
     if (this.captionTimer) {
       clearInterval(this.captionTimer);
@@ -828,11 +1059,16 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     }
     this.captionTracker = null;
     this.captionOnLine = null;
-    if (this.context) {
-      await this.context.close().catch(() => undefined);
-      this.context = null;
+    if (this.page) {
+      await this.page.close().catch(() => undefined);
       this.page = null;
     }
+    if (!this.connectedOverCdp && this.context) {
+      await this.context.close().catch(() => undefined);
+    }
+    if (!this.connectedOverCdp) this.browser = null;
+    this.context = null;
+    this.connectedOverCdp = false;
   };
 
   private captionRegionPresent = async (): Promise<boolean> => {
@@ -849,7 +1085,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
     const page = this.requirePage();
     try {
       await this.clickFirstByText(CAPTION_SETTINGS_LABELS, 5000);
-      await page.waitForTimeout(800);
       await page.evaluate(() => {
         const combobox = document.querySelector(
           '[role="combobox"][aria-label="会議の言語"], [role="combobox"][aria-label="Meeting language"]',
@@ -858,7 +1093,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
           (combobox as HTMLElement).click();
         }
       });
-      await page.waitForTimeout(700);
       await page.evaluate(() => {
         const options = Array.from(
           document.querySelectorAll('[role="option"]'),
@@ -873,9 +1107,8 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         }
       });
       let picked = false;
-      const selectionDeadline = Date.now() + 2000;
+      const selectionDeadline = Date.now() + 3000;
       while (Date.now() < selectionDeadline) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
         picked = await page.evaluate(() => {
           const japanese = Array.from(
             document.querySelectorAll('[role="option"]'),
@@ -892,6 +1125,7 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
         if (picked) {
           break;
         }
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
       }
       this.transcriptRepository.event(
         picked
@@ -899,7 +1133,6 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
           : 'Japanese caption option was not selected.',
       );
       await page.keyboard.press('Escape').catch(() => undefined);
-      await page.waitForTimeout(300);
     } catch (error) {
       this.transcriptRepository.event(
         `Could not set caption language to Japanese: ${
@@ -1074,6 +1307,11 @@ export class PlaywrightMeetSessionRepository implements MeetSessionRepository {
       })
       .catch(() => undefined);
   };
+
+  private toRecordingSpeakerName = (speakerName: string): string =>
+    speakerName === 'あなた' || speakerName === 'You'
+      ? (this.options.facilitatorName ?? '進行役')
+      : speakerName;
 
   private looksSignedIn = (url: string): boolean =>
     /myaccount\.google\.com|accounts\.google\.com\/SignOutOptions/.test(url);

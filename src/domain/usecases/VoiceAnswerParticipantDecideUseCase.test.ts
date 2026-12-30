@@ -2,11 +2,59 @@ import {
   VoiceAnswerParticipantDecideUseCase,
   VoiceCaptionRow,
 } from './VoiceAnswerParticipantDecideUseCase';
+import { decideParticipantSpeakerName } from './VoiceAnswerParticipantDecideUseCase';
 
 const internalSpeakerNames = ['Facilitator', 'Example Host'];
 const externalSpeakerNames = ['Guest Taro'];
 
 describe('VoiceAnswerParticipantDecideUseCase', () => {
+  it.each([
+    {
+      name: 'chooses the only participant without a caption or active mark',
+      participantNames: ['Guest Taro'],
+      activeSpeakerNames: [],
+      captionSpeakerName: null,
+      expected: 'Guest Taro',
+    },
+    {
+      name: 'chooses the participant marked active',
+      participantNames: ['Guest Taro', 'Guest Hana'],
+      activeSpeakerNames: ['Guest Hana'],
+      captionSpeakerName: null,
+      expected: 'Guest Hana',
+    },
+    {
+      name: 'chooses the participant named by the caption',
+      participantNames: ['Guest Taro', 'Guest Hana'],
+      activeSpeakerNames: [],
+      captionSpeakerName: 'Guest Taro',
+      expected: 'Guest Taro',
+    },
+    {
+      name: 'returns null when neither source decides among participants',
+      participantNames: ['Guest Taro', 'Guest Hana'],
+      activeSpeakerNames: [],
+      captionSpeakerName: null,
+      expected: null,
+    },
+  ])(
+    '$name',
+    ({
+      participantNames,
+      activeSpeakerNames,
+      captionSpeakerName,
+      expected,
+    }) => {
+      expect(
+        decideParticipantSpeakerName({
+          participantNames,
+          activeSpeakerNames,
+          captionSpeakerName,
+        }),
+      ).toBe(expected);
+    },
+  );
+
   it('attributes an answer by the caption row speaker against the internal and external name lists', async () => {
     const useCase = new VoiceAnswerParticipantDecideUseCase();
     const cases: {

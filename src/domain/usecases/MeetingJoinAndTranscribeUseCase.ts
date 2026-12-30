@@ -10,6 +10,7 @@ import { RecordingConsentGate } from './adapter-interfaces/RecordingConsentGate'
 export type MeetJoinAttemptOutcome =
   | 'transcribing'
   | 'challenge-blocked'
+  | 'not-signed-in'
   | 'not-joined'
   | 'not-admitted'
   | 'chat-notice-not-confirmed'
@@ -52,6 +53,16 @@ export class MeetingJoinAndTranscribeUseCase {
         otherParticipantCount: null,
       };
     }
+    if (signInResult === 'not-signed-in') {
+      this.transcriptRepository.event(
+        'Google account is not signed in; stopping this attempt.',
+      );
+      return {
+        outcome: 'not-signed-in',
+        detail: 'Google account is not signed in',
+        otherParticipantCount: null,
+      };
+    }
 
     await this.meetSessionRepository.gotoPreJoin(config.meetUrl);
     if (this.recordingConsentGate === null) {
@@ -63,7 +74,8 @@ export class MeetingJoinAndTranscribeUseCase {
     const decision = await this.meetJoinDecideUseCase.run({
       controls,
       requireExistingDevice: config.requireExistingDevice,
-      recordingRequested: config.recording !== null,
+      recordingRequested:
+        config.recording !== null || this.recordingConsentGate !== null,
     });
     this.transcriptRepository.event(
       `Join controls existingDevice=${controls.existingDeviceJoinAvailable} lone=${controls.loneJoinAvailable} plain=${controls.plainJoinAvailable} otherParticipants=${controls.otherParticipantCount ?? 'unknown'}; requireExistingDevice=${config.requireExistingDevice}; decision=${decision.action} via=${decision.via ?? 'none'} (${decision.reason})`,
@@ -136,15 +148,22 @@ export class MeetingJoinAndTranscribeUseCase {
 
     const gate = this.recordingConsentGate;
     let transcribing = false;
-    if (gate !== null) {
-      await this.meetSessionRepository.enableJapaneseCaptions();
-      await this.meetSessionRepository.observeCaptions((line) => {
-        gate.noteCaption(line);
-        if (transcribing) this.transcriptRepository.writeLine(line);
-      });
-    }
     let recordingAllowed = true;
     if (gate !== null) {
+      await this.meetSessionRepository.applyRecordingLayout?.();
+      const captionsReady = this.meetSessionRepository
+        .enableJapaneseCaptions()
+        .then(() =>
+          this.meetSessionRepository.observeCaptions((line) => {
+            gate.noteCaption(line);
+            if (transcribing) this.transcriptRepository.writeLine(line);
+          }),
+        );
+      void captionsReady.catch((error) => {
+        this.transcriptRepository.event(
+          `Caption setup failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
       const consent = await gate.requestRecordingConsent();
       if (consent === 'not-granted') {
         return {
@@ -153,14 +172,16 @@ export class MeetingJoinAndTranscribeUseCase {
           otherParticipantCount: controls.otherParticipantCount,
         };
       }
-      recordingAllowed = consent === 'granted';
       transcribing = true;
+      if (consent === 'transcription-only') recordingAllowed = false;
+      await captionsReady;
     }
 
     if (
       recordingAllowed &&
       config.recording !== null &&
-      this.meetingRecorder !== null
+      this.meetingRecorder !== null &&
+      gate === null
     ) {
       await this.meetingRecorder.start(config.recording.outputFilePath);
       this.transcriptRepository.event(
