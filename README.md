@@ -402,3 +402,7 @@ vectors, the credential resolver (full / email-only / missing store, and
 environment override), the append-only transcript sink, the recording join rule,
 the recording stop rule, the participant-text parsers, the ffmpeg recorder
 (against a fake process host), and the `--record` option parsing.
+
+MEET_CHROME_CDP_ENDPOINT
+
+When set, the bot connects to the running Chrome DevTools endpoint, opens a new tab for the meeting, and records that tab. When unset, it launches Chrome itself.

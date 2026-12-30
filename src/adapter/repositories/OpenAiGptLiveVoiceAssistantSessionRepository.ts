@@ -23,16 +23,12 @@ const isCompleteSentence = (transcript: string): boolean =>
 export const buildLiveSessionRequestBody = (input: {
   sdpOffer: string;
   instructions: string;
-  speechEagerness?: 'high';
 }): string =>
   JSON.stringify({
     session: {
       model: GPT_LIVE_MODEL,
       instructions: input.instructions,
       delegation: { type: 'client' },
-      ...(input.speechEagerness
-        ? { speech_eagerness: input.speechEagerness }
-        : {}),
     },
     transport: { type: 'webrtc', sdp: input.sdpOffer },
   });
@@ -70,7 +66,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private sessionEnded = false;
   private closingRequested = false;
   private sessionInstructions = '';
-  private sessionSpeechEagerness: 'high' | undefined;
   private reconnectCount = 0;
   private pendingSpeechText: string | null = null;
   private pendingSpeechVersion = 0;
@@ -96,10 +91,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     },
   ) {}
 
-  open = (input: {
-    instructions: string;
-    speechEagerness?: 'high';
-  }): Promise<void> => {
+  open = (input: { instructions: string }): Promise<void> => {
     const opening = this.startSession(input);
     void opening.catch((error) =>
       this.options.logError(
@@ -111,10 +103,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   private startSession = async (input: {
     instructions: string;
-    speechEagerness?: 'high';
   }): Promise<void> => {
     this.sessionInstructions = input.instructions;
-    this.sessionSpeechEagerness = input.speechEagerness;
     this.closed = false;
     this.sessionEnded = false;
     const apiKey = this.options.readApiKey();
@@ -131,7 +121,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         body: buildLiveSessionRequestBody({
           sdpOffer,
           instructions: input.instructions,
-          speechEagerness: input.speechEagerness,
         }),
       });
       if (!response.ok)
@@ -516,7 +505,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     try {
       await this.startSession({
         instructions: this.sessionInstructions,
-        speechEagerness: this.sessionSpeechEagerness,
       });
       if (pendingSpeech !== null) {
         this.options.transport.sendEvent({

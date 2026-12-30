@@ -2,6 +2,8 @@ import { FacilitatorConfig } from '../entities/FacilitatorConfig';
 import { decideTimeAnnouncements } from './FacilitatorTimeAnnouncementDecideUseCase';
 
 export const FACILITATION_QUIET_MS = 1500;
+export const REPLY_QUIET_MS = 700;
+export const FACILITATION_TICK_MS = 200;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 
@@ -171,12 +173,20 @@ export class FacilitationRunUseCase {
     }
     const waitingSinceMs = (this.queueWaitingSinceMs ??= nowMs);
     if (this.speaking) return;
+    if (!line.waitsForOwedAnswer) {
+      if (
+        this.botVoiceActive ||
+        this.participantSpeechActive ||
+        !this.voiceEndObserved ||
+        nowMs - this.lastSpeechActivityAtMs < REPLY_QUIET_MS
+      )
+        return;
+    } else if (this.botVoiceActive || this.isAnswerOwed(nowMs)) return;
     if (
       line.waitsForOwedAnswer &&
-      (this.botVoiceActive || this.isAnswerOwed(nowMs))
+      this.isParticipantHoldingFloor(nowMs, waitingSinceMs)
     )
       return;
-    if (this.isParticipantHoldingFloor(nowMs, waitingSinceMs)) return;
     this.queue.shift();
     if (this.queue.length === 0) this.queueWaitingSinceMs = null;
     const { text } = line;

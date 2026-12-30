@@ -13,10 +13,7 @@ export type VoiceUtterance = {
 };
 
 export interface VoiceAssistantSessionRepository {
-  open: (input: {
-    instructions: string;
-    speechEagerness?: 'high';
-  }) => Promise<void>;
+  open: (input: { instructions: string }) => Promise<void>;
   speak: (text: string) => Promise<void>;
   waitForConsentReply: (
     timeoutMs: number,

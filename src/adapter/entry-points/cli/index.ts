@@ -10,6 +10,7 @@ import { MeetingSuperviseUseCase } from '../../../domain/usecases/MeetingSupervi
 import { MeetJoinDecideUseCase } from '../../../domain/usecases/MeetJoinDecideUseCase';
 import { RecordingStopDecideUseCase } from '../../../domain/usecases/RecordingStopDecideUseCase';
 import { FfmpegMeetingRecorder } from '../../repositories/FfmpegMeetingRecorder';
+import { CdpTabMeetingRecorder } from '../../repositories/CdpTabMeetingRecorder';
 import { FileTranscriptRepository } from '../../repositories/FileTranscriptRepository';
 import { describeSavedOutputs } from './describeSavedOutputs';
 import { NodeEnvironmentVariableReader } from '../../repositories/NodeEnvironmentVariableReader';
@@ -38,7 +39,10 @@ import {
 import { OpenAiGptLiveVoiceAssistantSessionRepository } from '../../repositories/OpenAiGptLiveVoiceAssistantSessionRepository';
 import { FileVoiceConsentRecordRepository } from '../../repositories/FileVoiceConsentRecordRepository';
 import { VoiceConsentSessionRunUseCase } from '../../../domain/usecases/VoiceConsentSessionRunUseCase';
-import { waitUntilFacilitatorStart } from '../../../domain/usecases/FacilitationRunUseCase';
+import {
+  FACILITATION_TICK_MS,
+  waitUntilFacilitatorStart,
+} from '../../../domain/usecases/FacilitationRunUseCase';
 import { parseFacilitatorConfig } from '../../../domain/usecases/FacilitatorConfigParseUseCase';
 import { FacilitatorConfig } from '../../../domain/entities/FacilitatorConfig';
 import { toImageDataUrl } from '../../../domain/usecases/toImageDataUrl';
@@ -319,6 +323,9 @@ const main = async (): Promise<void> => {
     : undefined;
   const launchOptions: PlaywrightMeetSessionOptions = {
     headful,
+    chromeCdpEndpoint: environmentVariableReader.read(
+      'MEET_CHROME_CDP_ENDPOINT',
+    ),
     screenshotDir,
     voiceAudioDevices,
     facilitatorName: facilitatorConfig?.facilitatorName,
@@ -353,11 +360,16 @@ const main = async (): Promise<void> => {
 
   const actualRecorder =
     recording !== null && !preJoinOnly
-      ? new FfmpegMeetingRecorder(
-          new NodeRecordingProcessHost(),
-          transcriptRepository,
-          `meet-record-${process.pid}`,
-        )
+      ? launchOptions.chromeCdpEndpoint
+        ? new CdpTabMeetingRecorder(
+            () => meetSessionRepository.getPage(),
+            transcriptRepository,
+          )
+        : new FfmpegMeetingRecorder(
+            new NodeRecordingProcessHost(),
+            transcriptRepository,
+            `meet-record-${process.pid}`,
+          )
       : null;
   if (actualRecorder instanceof FfmpegMeetingRecorder) {
     launchOptions.headful = true;
@@ -538,7 +550,7 @@ const main = async (): Promise<void> => {
                 `Facilitation failed: ${String(error)}`,
               );
             });
-          }, 1000);
+          }, FACILITATION_TICK_MS);
     const superviseResult = await supervise.run({ config });
     for (const line of describeSavedOutputs({
       recordingPath:

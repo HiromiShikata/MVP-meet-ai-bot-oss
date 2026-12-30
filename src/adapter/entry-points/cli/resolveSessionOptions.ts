@@ -9,6 +9,7 @@ export type SessionOptions = {
   admissionTimeoutMs: number;
   rejoinBackoffMs: number;
   waitForExistingDevicePollMs: number;
+  chromeCdpEndpoint: string | null;
 };
 
 export const resolveSessionOptions = (
@@ -61,6 +62,7 @@ export const resolveSessionOptions = (
       'MEET_REJOIN_BACKOFF_MS',
       readEnvironmentVariable('MEET_REJOIN_BACKOFF_MS') ?? '3000',
     ),
+    chromeCdpEndpoint: readEnvironmentVariable('MEET_CHROME_CDP_ENDPOINT'),
     waitForExistingDevicePollMs: parseNonNegativeIntegerOptionValue(
       'MEET_EXISTING_DEVICE_POLL_MS',
       readEnvironmentVariable('MEET_EXISTING_DEVICE_POLL_MS') ?? '20000',

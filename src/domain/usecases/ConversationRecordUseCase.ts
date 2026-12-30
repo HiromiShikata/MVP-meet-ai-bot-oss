@@ -31,6 +31,7 @@ type Utterance = {
   voiced: boolean;
   voiceStoppedAtMs: number | null;
   closed: boolean;
+  captionAllowed: boolean;
   closeTimer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -130,6 +131,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
 
   clearCaption = async (): Promise<void> => {
     await this.eventChain;
+    for (const utterance of this.utterances) utterance.captionAllowed = false;
     await this.options.screen?.showCaption({ speakerName: '', text: '' });
   };
 
@@ -170,12 +172,14 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     speaker.frameOffTimer = null;
     speaker.frameLit = true;
     speaker.lastVoiceStartedAtMs = startedAtMs;
-    const waiting = this.utterances.find(
-      (utterance) =>
-        utterance.speakerRole === role &&
-        !utterance.voiced &&
-        !utterance.closed,
-    );
+    const waiting = [...this.utterances]
+      .reverse()
+      .find(
+        (utterance) =>
+          utterance.speakerRole === role &&
+          !utterance.voiced &&
+          !utterance.closed,
+      );
     const previous = speaker.lastVoicedUtterance;
     const joined =
       previous !== null && this.continuesAfterPause(previous, startedAtMs)
@@ -220,14 +224,11 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     previous: Utterance,
     startedAtMs: number,
   ): boolean => {
-    const otherRole = previous.speakerRole === 'bot' ? 'participant' : 'bot';
-    const otherStartedAtMs = this.speakers[otherRole].lastVoiceStartedAtMs;
     return (
       !previous.closed &&
       previous.voiceStoppedAtMs !== null &&
       startedAtMs - previous.voiceStoppedAtMs <= PAUSE_JOIN_MS &&
-      (otherStartedAtMs === null ||
-        otherStartedAtMs <= previous.voiceStoppedAtMs)
+      true
     );
   };
 
@@ -246,7 +247,11 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     const stream = speaker.stream;
     const continued =
       stream !== null &&
-      (stream.speechId === speech.speechId || text.startsWith(stream.text))
+      (stream.speechId === speech.speechId || text.startsWith(stream.text)) &&
+      !(
+        stream.utterance.voiceStoppedAtMs !== null &&
+        SENTENCE_END_PATTERN.test(stream.text)
+      )
         ? stream
         : null;
     const utterance =
@@ -269,6 +274,11 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       : { speechId: speech.speechId, text, utterance, part, offset };
     if (speech.completed) this.completedSpeechIds.add(speech.speechId);
     if (!utterance.voiced) this.closeAfter(utterance, VOICE_WAIT_MS);
+    else if (
+      utterance.voiceStoppedAtMs !== null &&
+      !SENTENCE_END_PATTERN.test(this.utteranceText(utterance))
+    )
+      this.closeAfter(utterance, LATE_TEXT_WAIT_MS);
     if (role === 'participant' && !this.speakers.bot.frameLit)
       await this.showCaption(utterance);
     if (role === 'bot' && utterance.voiced) await this.showCaption(utterance);
@@ -326,6 +336,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       voiced: false,
       voiceStoppedAtMs: null,
       closed: false,
+      captionAllowed: true,
       closeTimer: null,
     };
     this.utterances.push(utterance);
@@ -387,7 +398,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
 
   private showCaption = async (utterance: Utterance): Promise<void> => {
     const text = this.utteranceText(utterance).replace(/^[\p{P}\s]+/u, '');
-    if (text === '') return;
+    if (text === '' || !utterance.captionAllowed) return;
     await this.options.screen?.showCaption({
       speakerName: utterance.speakerName,
       text,

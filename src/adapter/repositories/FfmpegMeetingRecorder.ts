@@ -13,8 +13,13 @@ export const buildFfmpegCaptureArguments = (input: {
   '-y',
   '-thread_queue_size',
   '512',
+  '-draw_mouse',
+  '0',
   '-f',
   'x11grab',
+  '-copyts',
+  '-avoid_negative_ts',
+  'make_zero',
   '-framerate',
   '15',
   '-video_size',
@@ -187,7 +192,7 @@ export class FfmpegMeetingRecorder implements MeetingRecorder {
 
   private finalize = async (capture: ActiveCapture): Promise<void> => {
     capture.handle.requestStop();
-    let exited = await capture.handle.waitForExit(20000);
+    let exited = await capture.handle.waitForExit(30000);
     let previousSize = capture.initialCaptureFileSize;
     let stableWaits = 0;
     let observedGrowth = capture.fileGrewBeforeStop;
@@ -207,7 +212,7 @@ export class FfmpegMeetingRecorder implements MeetingRecorder {
         stableWaits += 1;
       }
       if ((!observedGrowth && stableWaits >= 1) || stableWaits >= 2) break;
-      exited = await capture.handle.waitForExit(20000);
+      exited = await capture.handle.waitForExit(30000);
     }
     if (!exited) {
       capture.handle.kill();

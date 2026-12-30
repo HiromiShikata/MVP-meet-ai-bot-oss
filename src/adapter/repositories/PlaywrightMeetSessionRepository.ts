@@ -1,5 +1,5 @@
 import { join } from 'path';
-import { BrowserContext, chromium, Page } from 'playwright';
+import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { GoogleCredential } from '../../domain/entities/GoogleCredential';
 import { MeetControlsState } from '../../domain/entities/MeetControlsState';
 import { TranscriptLine } from '../../domain/entities/TranscriptLine';
@@ -67,6 +67,7 @@ export type PlaywrightMeetSessionOptions = {
   facilitatorName?: string;
   companyName?: string;
   botImageDataUrl?: string | null;
+  chromeCdpEndpoint?: string | null;
 };
 
 export class PlaywrightMeetSessionRepository
@@ -75,7 +76,9 @@ export class PlaywrightMeetSessionRepository
     RecordingScreenPresenter,
     MeetParticipantDirectory
 {
+  private browser: Browser | null = null;
   private context: BrowserContext | null = null;
+  private connectedOverCdp = false;
   private page: Page | null = null;
   private captionTimer: ReturnType<typeof setInterval> | null = null;
   private captionTracker: CaptionRowTracker | null = null;
@@ -96,12 +99,21 @@ export class PlaywrightMeetSessionRepository
     profileDir: string,
     profileDirectoryName: string | null,
   ): Promise<void> => {
+    const endpoint = this.options.chromeCdpEndpoint;
+    if (endpoint) {
+      this.browser = await chromium.connectOverCDP(endpoint);
+      this.context = this.browser.contexts()[0];
+      if (!this.context)
+        throw new Error('Connected Chrome has no browser context');
+      this.page = await this.context.newPage();
+      this.connectedOverCdp = true;
+      return;
+    }
     const removedLocks = releaseStaleChromeProfileLocks(profileDir);
-    for (const lockName of removedLocks) {
+    for (const lockName of removedLocks)
       this.transcriptRepository.event(
         `Removed stale profile lock: ${lockName}`,
       );
-    }
     const args = [
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
@@ -109,20 +121,17 @@ export class PlaywrightMeetSessionRepository
       '--no-sandbox',
       '--hide-crash-restore-bubble',
     ];
-    if (profileDirectoryName !== null) {
+    if (profileDirectoryName !== null)
       args.push(`--profile-directory=${profileDirectoryName}`);
-    }
     const hasLaunchEnvironment =
       Object.keys(this.options.launchEnvironment ?? {}).length > 0;
-    if (hasLaunchEnvironment) {
+    if (hasLaunchEnvironment)
       args.push('--window-position=0,0', '--window-size=1280,720');
-    }
     const fakeAudioWav = this.environmentVariableReader.read(
       'MEET_FAKE_AUDIO_WAV',
     );
-    if (fakeAudioWav) {
+    if (fakeAudioWav)
       args.push(`--use-file-for-fake-audio-capture=${fakeAudioWav}%noloop`);
-    }
     this.context = await chromium.launchPersistentContext(profileDir, {
       headless: !this.options.headful,
       args,
@@ -141,7 +150,6 @@ export class PlaywrightMeetSessionRepository
     });
     this.page = await this.context.newPage();
   };
-
   applyRecordingLayout = async (): Promise<void> => {
     const page = this.requirePage();
     if (typeof page.setViewportSize === 'function')
@@ -373,7 +381,7 @@ export class PlaywrightMeetSessionRepository
     const page = this.requirePage();
     await page.goto(
       'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&flowEntry=ServiceLogin',
-      { waitUntil: 'load', timeout: 60000 },
+      { waitUntil: 'commit', timeout: 60000 },
     );
     await page.waitForTimeout(3000);
     if (this.looksSignedIn(page.url())) {
@@ -961,11 +969,16 @@ export class PlaywrightMeetSessionRepository
     }
     this.captionTracker = null;
     this.captionOnLine = null;
-    if (this.context) {
-      await this.context.close().catch(() => undefined);
-      this.context = null;
+    if (this.page) {
+      await this.page.close().catch(() => undefined);
       this.page = null;
     }
+    if (!this.connectedOverCdp && this.context) {
+      await this.context.close().catch(() => undefined);
+    }
+    this.context = null;
+    this.browser = null;
+    this.connectedOverCdp = false;
   };
 
   private captionRegionPresent = async (): Promise<boolean> => {

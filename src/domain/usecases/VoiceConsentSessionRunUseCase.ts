@@ -122,7 +122,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       instructions: this.options.agenda
         ? `${instructions}\n今日の議題: ${this.options.agenda}`
         : instructions,
-      speechEagerness: 'high',
     });
     if (this.options.recorder?.prepare) await this.options.recorder.prepare();
     this.options.session.listenForUtterances(this.handleUtterance);
@@ -148,32 +147,23 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       try {
         await this.options.conversationRecorder?.clearCaption?.();
         this.recordingStartedAtMs = this.options.now();
-        const recordingStartInitiatedAtMs = this.recordingStartedAtMs;
         const recordingStart =
           this.options.recorder?.start() ?? Promise.resolve();
         let recordingStartFailed = false;
         void recordingStart.catch(() => {
           recordingStartFailed = true;
         });
-        const startReply =
-          this.options.now() - recordingStartInitiatedAtMs > 1000
-            ? this.options.session.speak(
-                'ありがとうございます。では開始させていただきます。',
-              )
-            : null;
-        await Promise.resolve();
-        if (recordingStartFailed) await recordingStart;
+        queueMicrotask(() => {
+          if (!recordingStartFailed)
+            void this.options.session.speak(
+              'ありがとうございます。では開始させていただきます。',
+            );
+        });
+        await recordingStart;
         this.options.conversationRecorder?.noteRecordingStarted(
           this.options.recorder?.recordingOriginAtMs?.() ??
             this.recordingStartedAtMs,
         );
-        if (!recordingStartFailed) {
-          await recordingStart;
-          await (startReply ??
-            this.options.session.speak(
-              'ありがとうございます。では開始させていただきます。',
-            ));
-        }
       } catch (error) {
         this.options.log(`Recording start failed: ${String(error)}`);
         await this.options.session.speak(
