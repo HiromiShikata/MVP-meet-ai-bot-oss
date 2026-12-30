@@ -11,9 +11,14 @@ const SHARED_RULES =
 
 const japanTimeText = (atMs: number): string => {
   const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
+  const hour = japanTime.getUTCHours();
   const minutes = japanTime.getUTCMinutes();
   const minutesText = minutes === 0 ? '' : `${minutes}分`;
-  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${japanTime.getUTCHours()}時${minutesText}`;
+  const timeText =
+    hour === 12 && minutes === 0
+      ? '正午'
+      : `${hour < 12 ? '午前' : '午後'}${hour % 12}時${minutesText}`;
+  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${timeText}`;
 };
 
 export const buildFacilitatorInstructions = (
@@ -22,5 +27,5 @@ export const buildFacilitatorInstructions = (
   if (config === null) return `${ROLE_WITHOUT_CONFIG}${SHARED_RULES}`;
   const agenda = config.agenda.map((item) => item.title).join('、');
   const currentAgenda = config.agenda[0]?.title ?? 'なし';
-  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
 };
