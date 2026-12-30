@@ -1,5 +1,7 @@
 import {
   FACILITATION_QUIET_MS,
+  REPLY_QUIET_MS,
+  FACILITATION_TICK_MS,
   FacilitationRunUseCase,
   isAgendaHandOffRequest,
   waitUntilFacilitatorStart,
@@ -56,11 +58,14 @@ describe('FacilitationRunUseCase', () => {
 
   it('speaks an agenda hand-off without adding the participant quiet-period wait', async () => {
     const { useCase, spoken } = build();
-    useCase.onSpeechActivity(1000);
+    useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');
-
-    await useCase.tick(1001);
-
+    await useCase.tick(1000);
+    expect(spoken).toEqual([]);
+    useCase.onSpeechEnded(1000);
+    await useCase.tick(1000 + REPLY_QUIET_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(1000 + REPLY_QUIET_MS);
     expect(spoken).toEqual(['handoff-b']);
   });
 
@@ -206,5 +211,13 @@ describe('waitUntilFacilitatorStart', () => {
         log: () => undefined,
       }),
     ).resolves.toBe(false);
+  });
+});
+
+describe('facilitation timing contract', () => {
+  it('exports the reply and CLI tick intervals', () => {
+    expect(REPLY_QUIET_MS).toBe(700);
+    expect(FACILITATION_TICK_MS).toBe(200);
+    expect(FACILITATION_QUIET_MS).toBe(1500);
   });
 });

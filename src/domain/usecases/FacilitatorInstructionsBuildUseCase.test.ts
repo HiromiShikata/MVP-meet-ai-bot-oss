@@ -75,3 +75,11 @@ describe('buildFacilitatorInstructions', () => {
     expect(instructions).not.toContain('21:15:28');
   });
 });
+
+describe('quiet voice instruction', () => {
+  it('states the exact quiet-wait rule', () => {
+    expect(buildFacilitatorInstructions(config)).toContain(
+      '名前を呼ばれただけのときや、話の途中の短い間では、返事も相づちもせず、質問や依頼を言い終わるまで待ってください。',
+    );
+  });
+});

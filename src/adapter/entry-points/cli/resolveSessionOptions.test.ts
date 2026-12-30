@@ -209,3 +209,15 @@ describe('resolveSessionOptions', () => {
     },
   );
 });
+
+describe('Chrome CDP endpoint', () => {
+  it('reads the optional endpoint from the environment', () => {
+    expect(
+      resolveSessionOptions(
+        {},
+        (name) =>
+          ({ MEET_CHROME_CDP_ENDPOINT: 'http://127.0.0.1:9222' })[name] ?? null,
+      ),
+    ).toMatchObject({ chromeCdpEndpoint: 'http://127.0.0.1:9222' });
+  });
+});

@@ -1,4 +1,4 @@
-import { Page } from 'playwright';
+import { chromium, Page } from 'playwright';
 import { GoogleCredential } from '../../domain/entities/GoogleCredential';
 import { EnvironmentVariableReader } from '../../domain/usecases/adapter-interfaces/EnvironmentVariableReader';
 import { TotpGenerator } from '../../domain/usecases/adapter-interfaces/TotpGenerator';
@@ -42,6 +42,8 @@ type FakePageState = {
   voiceClicks?: string[];
   joinButtonLabels?: readonly string[];
   waitForTimeoutCalls?: number[];
+  gotoOptions?: unknown;
+  closeCalls?: number;
   participantDom?: ParticipantDom;
 };
 
@@ -275,10 +277,15 @@ class FakeLocator {
 class FakePage {
   constructor(readonly state: FakePageState) {}
 
-  goto = async (url: string): Promise<void> => {
+  goto = async (url: string, options?: unknown): Promise<void> => {
+    this.state.gotoOptions = options;
     if (!this.state.url.startsWith('https://myaccount.google.com/')) {
       this.state.url = url;
     }
+  };
+
+  close = async (): Promise<void> => {
+    this.state.closeCalls = (this.state.closeCalls ?? 0) + 1;
   };
 
   waitForTimeout = async (milliseconds?: number): Promise<void> => {
@@ -2383,5 +2390,63 @@ describe('PlaywrightMeetSessionRepository admission', () => {
     ) as unknown as Page;
 
     await expect(repository.waitForAdmission(10)).resolves.toBe(expected);
+  });
+});
+
+describe('CDP tab launch and sign-in navigation contract', () => {
+  it('uses commit navigation for sign-in readiness', async () => {
+    const state: FakePageState = {
+      url: 'https://myaccount.google.com/',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    };
+    const page = new FakePage(state);
+    const repository = createRepository(page, { generate: () => '654321' });
+    await repository.signInIfNeeded({
+      email: 'account@example.com',
+      password: null,
+      totpSecret: null,
+    });
+    expect(state.gotoOptions).toEqual({ waitUntil: 'commit', timeout: 60000 });
+  });
+
+  it('connects to an existing browser and closes only the new tab', async () => {
+    const page = new FakePage({
+      url: '',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+    });
+    const context = { newPage: jest.fn(async () => page) };
+    const browser = { contexts: jest.fn(() => [context]), close: jest.fn() };
+    const connect = jest
+      .spyOn(chromium, 'connectOverCDP')
+      .mockResolvedValue(browser as never);
+    const repository = new PlaywrightMeetSessionRepository(
+      { writeLine: () => undefined, event: () => undefined },
+      { generate: () => '654321' },
+      { read: () => null },
+      {
+        headful: false,
+        screenshotDir: '/tmp',
+        chromeCdpEndpoint: 'http://127.0.0.1:9222',
+      },
+    );
+    await repository.launch('/unused', null);
+    expect(connect).toHaveBeenCalledWith('http://127.0.0.1:9222');
+    expect(context.newPage).toHaveBeenCalledTimes(1);
+    await repository.close();
+    expect(page.state.closeCalls).toBe(1);
+    expect(browser.close).not.toHaveBeenCalled();
+    connect.mockRestore();
   });
 });

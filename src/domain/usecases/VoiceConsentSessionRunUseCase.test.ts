@@ -1561,3 +1561,37 @@ describe('VoiceConsentSessionRunUseCase departure while waiting for consent', ()
     expect(result.elapsedMs).toBeGreaterThanOrEqual(12000);
   });
 });
+
+describe('recording acknowledgement timing contract', () => {
+  it('speaks the acknowledgement before recorder.start resolves', async () => {
+    let releaseStart!: () => void;
+    const start = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    const session = new FakeSession();
+    const useCase = run(session, [], {
+      recorder: { start: () => start },
+    });
+    const consent = useCase.requestRecordingConsent();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(session.spoken).toContain(
+      'ありがとうございます。では開始させていただきます。',
+    );
+    releaseStart();
+    await consent;
+  });
+
+  it('does not acknowledge when recorder.start rejects immediately', async () => {
+    const session = new FakeSession();
+    const useCase = run(session, [], {
+      recorder: {
+        start: async () => Promise.reject(new Error('start failed')),
+      },
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBeDefined();
+    expect(session.spoken).not.toContain(
+      'ありがとうございます。では開始させていただきます。',
+    );
+  });
+});

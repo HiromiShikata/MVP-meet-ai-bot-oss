@@ -1,6 +1,7 @@
 import {
   OPENAI_LIVE_SESSIONS_URL,
   OpenAiGptLiveVoiceAssistantSessionRepository,
+  buildLiveSessionRequestBody,
   COMPLETE_ANSWER_SETTLE_MS,
   MAX_ACTIVE_SPEECH_SETTLE_MS,
   MAX_SESSION_RECONNECTS,
@@ -390,58 +391,6 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
           event.type === 'session.update' && event.speech_eagerness === 'high',
       ),
     ).toEqual([]);
-  });
-
-  it('sends high speech eagerness in the session configuration when asked for it', async () => {
-    const calls: RequestInit[] = [];
-    const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
-      fetch: async (_url, init) => {
-        calls.push(init ?? {});
-        return response({ transport: { sdp: 'answer-sdp' } });
-      },
-      readApiKey: () => 'test-key',
-      transport: new FakeTransport(),
-      logError: jest.fn(),
-    });
-
-    await repository.open({ instructions: 'listen', speechEagerness: 'high' });
-
-    expect(JSON.parse(String(calls[0].body)).session).toEqual({
-      model: 'gpt-live-1.2',
-      instructions: 'listen',
-      delegation: { type: 'client' },
-      speech_eagerness: 'high',
-    });
-  });
-
-  it('keeps high speech eagerness in the session opened by a reconnect', async () => {
-    jest.useFakeTimers();
-    try {
-      const transport = new FakeTransport();
-      const bodies: string[] = [];
-      const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
-        fetch: async (_url, init) => {
-          bodies.push(String(init?.body));
-          return response({ transport: { sdp: 'answer-sdp' } });
-        },
-        readApiKey: () => 'test-key',
-        transport,
-        logError: jest.fn(),
-      });
-
-      await repository.open({
-        instructions: 'listen',
-        speechEagerness: 'high',
-      });
-      transport.handler?.({ type: 'session.closed' });
-      await jest.advanceTimersByTimeAsync(10);
-
-      expect(
-        bodies.map((body) => JSON.parse(body).session.speech_eagerness),
-      ).toEqual(['high', 'high']);
-    } finally {
-      jest.useRealTimers();
-    }
   });
 
   it('waits for session.started before completing open and closes on startup timeout', async () => {
@@ -1300,5 +1249,19 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     });
     await repository.open({ instructions: 'listen' });
     expect(calls).toEqual([OPENAI_LIVE_SESSIONS_URL]);
+  });
+});
+
+describe('session request contract', () => {
+  it('never sends speech eagerness and accepts instructions only', () => {
+    const body = JSON.parse(
+      buildLiveSessionRequestBody({ sdpOffer: 'offer', instructions: 'wait' }),
+    ) as { session: Record<string, unknown> };
+    expect(body.session).toEqual({
+      model: 'gpt-live-1.2',
+      instructions: 'wait',
+      delegation: { type: 'client' },
+    });
+    expect(body.session).not.toHaveProperty('speech_eagerness');
   });
 });

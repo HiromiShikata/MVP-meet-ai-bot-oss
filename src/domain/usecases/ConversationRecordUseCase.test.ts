@@ -546,3 +546,84 @@ describe('ConversationRecordUseCase voice-level utterances', () => {
     expect(lines(repository)).toEqual([['Bot', 1000, '声のない文。']]);
   });
 });
+
+describe('late transcript and caption boundary contract', () => {
+  const speech = (
+    id: string,
+    role: VoiceSpeech['speakerRole'],
+    text: string,
+    completed: boolean,
+  ): VoiceSpeech => ({
+    speechId: id,
+    speakerRole: role,
+    text,
+    startedAtMs: Date.now(),
+    completed,
+  });
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('keeps a late unfinished continuation in the voiced line after a bot overlap', async () => {
+    jest.setSystemTime(0);
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: null,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => Date.now(),
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech(speech('customer', 'participant', '録画を', false));
+    jest.advanceTimersByTime(1000);
+    recorder.noteSpeech(
+      speech('customer', 'participant', '録画を開始して良いでしょうか？', true),
+    );
+    recorder.noteSpeech(
+      speech(
+        'bot',
+        'bot',
+        'ありがとうございます。では開始させていただきます。',
+        true,
+      ),
+    );
+    await recorder.flush();
+    expect(repository.entries.map((entry) => entry.text)).toEqual([
+      '録画を開始して良いでしょうか？',
+      'ありがとうございます。では開始させていただきます。',
+    ]);
+  });
+
+  it('shows no caption from an utterance that predates clearCaption', async () => {
+    jest.setSystemTime(0);
+    const screen = new FakeScreen();
+    const recorder = new ConversationRecordUseCase({
+      repository: new FakeConversationLogRepository(),
+      screen,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => Date.now(),
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    recorder.noteSpeech(speech('old', 'participant', '録画前の文', false));
+    await recorder.clearCaption();
+    recorder.noteSpeech(
+      speech('old', 'participant', '録画前の文の続き。', true),
+    );
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(screen.captions).toEqual([
+      { speakerName: 'Guest', text: '録画前の文' },
+      { speakerName: '', text: '' },
+    ]);
+  });
+});
