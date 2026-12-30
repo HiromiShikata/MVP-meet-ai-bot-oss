@@ -42,6 +42,9 @@ type FakePageState = {
   voiceClicks?: string[];
   joinButtonLabels?: readonly string[];
   waitForTimeoutCalls?: number[];
+  emailVisible?: boolean;
+  slowRedirectAfterMs?: number;
+  waitedForTimeoutMs?: number;
   gotoOptions?: unknown;
   closeCalls?: number;
   participantDom?: ParticipantDom;
@@ -187,7 +190,7 @@ class FakeLocator {
       return this.state.passwordFilled !== null;
     }
     if (this.selector.includes('type="email"')) {
-      return true;
+      return this.state.emailVisible ?? true;
     }
     if (this.selector.includes('type="password"')) {
       return this.state.emailFilled !== null;
@@ -291,6 +294,14 @@ class FakePage {
   waitForTimeout = async (milliseconds?: number): Promise<void> => {
     if (milliseconds !== undefined) {
       this.state.waitForTimeoutCalls?.push(milliseconds);
+      this.state.waitedForTimeoutMs =
+        (this.state.waitedForTimeoutMs ?? 0) + milliseconds;
+      if (
+        this.state.slowRedirectAfterMs !== undefined &&
+        this.state.waitedForTimeoutMs >= this.state.slowRedirectAfterMs
+      ) {
+        this.state.url = 'https://myaccount.google.com/';
+      }
     }
   };
 
@@ -2415,7 +2426,36 @@ describe('CDP tab launch and sign-in navigation contract', () => {
     expect(state.gotoOptions).toEqual({ waitUntil: 'commit', timeout: 60000 });
   });
 
-  it('connects to an existing browser and closes only the new tab', async () => {
+  it('waits through a slow signed-in redirect before filling the email field', async () => {
+    const state: FakePageState = {
+      url: 'https://accounts.google.com/signin',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      emailVisible: false,
+      emailFillError: true,
+      slowRedirectAfterMs: 10000,
+      waitForTimeoutCalls: [],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+
+    await expect(
+      repository.signInIfNeeded({
+        email: 'account@example.com',
+        password: null,
+        totpSecret: null,
+      }),
+    ).resolves.toBe('already-signed-in');
+    expect(state.waitedForTimeoutMs).toBeGreaterThanOrEqual(10000);
+  });
+
+  it('creates a new-window meeting page, installs routing, reuses the connection, and closes only that page', async () => {
     const page = new FakePage({
       url: '',
       emailFilled: null,
@@ -2426,8 +2466,33 @@ describe('CDP tab launch and sign-in navigation contract', () => {
       tryAnotherWaySelected: false,
       authenticatorSelected: false,
     });
-    const context = { newPage: jest.fn(async () => page) };
-    const browser = { contexts: jest.fn(() => [context]), close: jest.fn() };
+    const targetIds = ['meeting-target-1', 'meeting-target-2'];
+    let targetIndex = 0;
+    const browserSession = {
+      send: jest.fn(async (method: string, parameters: unknown) => {
+        expect(method).toBe('Target.createTarget');
+        expect(parameters).toEqual({ url: 'about:blank', newWindow: true });
+        return { targetId: targetIds[targetIndex] };
+      }),
+      detach: jest.fn(async () => undefined),
+    };
+    const pageSession = {
+      send: jest.fn(async (method: string) => {
+        expect(method).toBe('Target.getTargetInfo');
+        return { targetInfo: { targetId: targetIds[targetIndex] } };
+      }),
+      detach: jest.fn(async () => undefined),
+    };
+    const context = {
+      pages: jest.fn(() => [page]),
+      newCDPSession: jest.fn(async () => pageSession),
+    };
+    const browser = {
+      contexts: jest.fn(() => [context]),
+      close: jest.fn(),
+      isConnected: jest.fn(() => true),
+      newBrowserCDPSession: jest.fn(async () => browserSession),
+    };
     const connect = jest
       .spyOn(chromium, 'connectOverCDP')
       .mockResolvedValue(browser as never);
@@ -2441,12 +2506,28 @@ describe('CDP tab launch and sign-in navigation contract', () => {
         chromeCdpEndpoint: 'http://127.0.0.1:9222',
       },
     );
+    const installAudioRouting = jest
+      .spyOn(
+        repository as unknown as {
+          installAudioRouting: (page: Page) => Promise<void>;
+        },
+        'installAudioRouting',
+      )
+      .mockResolvedValue(undefined);
+    await repository.launch('/unused', null);
     await repository.launch('/unused', null);
     expect(connect).toHaveBeenCalledWith('http://127.0.0.1:9222');
-    expect(context.newPage).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(1);
+    expect(browserSession.send).toHaveBeenCalledTimes(1);
+    expect(installAudioRouting).toHaveBeenCalledWith(page);
     await repository.close();
     expect(page.state.closeCalls).toBe(1);
     expect(browser.close).not.toHaveBeenCalled();
+    targetIndex = 1;
+    await repository.launch('/unused', null);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(browser.newBrowserCDPSession).toHaveBeenCalledTimes(2);
     connect.mockRestore();
   });
 });
