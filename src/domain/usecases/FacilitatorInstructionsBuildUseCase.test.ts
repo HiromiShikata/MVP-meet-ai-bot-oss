@@ -37,6 +37,63 @@ describe('buildFacilitatorInstructions', () => {
     expect(buildFacilitatorInstructions(null)).not.toContain('テスト株式会社');
   });
 
+  it.each([
+    [
+      'keeps the agenda order and Japanese joining',
+      [
+        { title: '最初の議題', handOffText: '最初の議題です。' },
+        { title: '次の議題', handOffText: '次の議題です。' },
+      ],
+      '議題一覧は最初の議題、次の議題です。',
+    ],
+    ['uses なし for an empty agenda', [], '議題一覧はなしです。'],
+  ])(
+    'keeps the configured agenda text %s',
+    (_label, agenda, expectedAgendaText) => {
+      const instructions = buildFacilitatorInstructions({ ...config, agenda });
+
+      expect(instructions).toContain(expectedAgendaText);
+    },
+  );
+
+  it('keeps the first agenda item as the current agenda', () => {
+    const instructions = buildFacilitatorInstructions({
+      ...config,
+      agenda: [
+        { title: '現在の議題', handOffText: '次は現在の議題です。' },
+        { title: '次の議題', handOffText: '次は次の議題です。' },
+      ],
+    });
+
+    expect(instructions).toContain('現在の議題は現在の議題です。');
+  });
+
+  it('keeps the null-config output exactly', () => {
+    expect(buildFacilitatorInstructions(null)).toBe(
+      'あなたは会議の進行役として参加するロボットです。自分の名前は名乗らず、進行役のロボットであることだけを伝えてください。ロボットかと聞かれたら、「はい、ロボットです」と答えてください。「次の質問を今すぐ一度だけ読み上げてください」と指示されたときだけ、その質問文を一度読み上げてください。質問が言い終わるまで答えず、相づちを言わないでください。名前を呼ばれただけのときや、話の途中の短い間では、返事も相づちもせず、質問や依頼を言い終わるまで待ってください。進行役の名前で呼ばれたときだけ短く答え、それ以外は黙ってください。',
+    );
+  });
+
+  it('keeps the unknown-information response sentence', () => {
+    expect(buildFacilitatorInstructions(config)).toContain(
+      '設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。',
+    );
+  });
+
+  it('answers the full agenda only for agenda-list questions', () => {
+    const instructions = buildFacilitatorInstructions({
+      ...config,
+      agenda: [
+        { title: '最初の議題', handOffText: '次は最初の議題です。' },
+        { title: '次の議題', handOffText: '次は次の議題です。' },
+      ],
+    });
+
+    expect(instructions).toContain(
+      '現在の議題は最初の議題です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。設定にないことを聞かれたら',
+    );
+  });
+
   it('includes the configured meeting times, complete agenda, and current first item', () => {
     const configured = {
       ...config,
