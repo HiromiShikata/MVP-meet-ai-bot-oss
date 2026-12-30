@@ -72,8 +72,15 @@ export type PlaywrightMeetSessionOptions = {
 
 const SIGN_IN_POLL_MS = 500;
 const SIGN_IN_DESTINATION_SETTLE_MS = 1000;
+const SIGN_IN_FORM_SETTLE_MS = 3000;
 const SIGN_IN_PAGE_SETTLE_MS = 15000;
 const SIGN_IN_REDIRECT_LIMIT_MS = 30000;
+const SIGN_IN_FORM_PATH_PREFIXES = [
+  '/v3/signin/identifier',
+  '/v3/signin/accountchooser',
+  '/v3/signin/confirmidentifier',
+  '/v3/signin/challenge/',
+] as const;
 
 export class PlaywrightMeetSessionRepository
   implements
@@ -423,9 +430,16 @@ export class PlaywrightMeetSessionRepository
       const decided =
         hostname === 'myaccount.google.com' ||
         pathname.startsWith('/account/about');
+      const signInForm =
+        hostname === 'accounts.google.com' &&
+        SIGN_IN_FORM_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
       if (
         unchangedMs >=
-        (decided ? SIGN_IN_DESTINATION_SETTLE_MS : SIGN_IN_PAGE_SETTLE_MS)
+        (decided
+          ? SIGN_IN_DESTINATION_SETTLE_MS
+          : signInForm
+            ? SIGN_IN_FORM_SETTLE_MS
+            : SIGN_IN_PAGE_SETTLE_MS)
       )
         break;
     }
