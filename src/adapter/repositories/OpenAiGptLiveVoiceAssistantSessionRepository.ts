@@ -221,6 +221,14 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.pendingSpeechVersion += 1;
     this.outputTranscriptSettled = null;
     this.speechCompletion = request.resolve;
+    this.speechListener?.({
+      speechId: randomUUID(),
+      speakerRole: 'bot',
+      text: request.text,
+      startedAtMs: Date.now(),
+      completed: false,
+      instructed: true,
+    });
     this.options.transport.sendEvent({
       type: 'session.instructions.append',
       event_id: randomUUID(),

@@ -653,3 +653,153 @@ describe('late transcript and caption boundary contract', () => {
     ]);
   });
 });
+
+describe('one line per spoken utterance under unreliable voice detection', () => {
+  type Step =
+    | { at: number; delta: string }
+    | { at: number; instruction: string }
+    | { at: number; participant: string }
+    | { at: number; voice: 'start' | 'stop' };
+
+  const replay = async (steps: Step[]) => {
+    jest.setSystemTime(0);
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: new FakeScreen(),
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => Date.now(),
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    let buffer = '';
+    let speechNumber = 0;
+    let lastDeltaAt = 0;
+    for (const step of [...steps].sort((a, b) => a.at - b.at)) {
+      await jest.advanceTimersByTimeAsync(Math.max(0, step.at - Date.now()));
+      const base = { startedAtMs: Date.now(), completed: false };
+      if ('delta' in step) {
+        if (Date.now() - lastDeltaAt > 800) {
+          buffer = '';
+          speechNumber += 1;
+        }
+        lastDeltaAt = Date.now();
+        buffer += step.delta;
+        recorder.noteSpeech({
+          ...base,
+          speechId: `bot-${speechNumber}`,
+          speakerRole: 'bot',
+          text: buffer,
+        });
+      } else if ('instruction' in step) {
+        recorder.noteSpeech({
+          ...base,
+          speechId: `instruction-${step.at}`,
+          speakerRole: 'bot',
+          text: step.instruction,
+          instructed: true,
+        });
+      } else if ('participant' in step) {
+        recorder.noteSpeech({
+          ...base,
+          speechId: `participant-${step.at}`,
+          speakerRole: 'participant',
+          text: step.participant,
+          completed: true,
+        });
+      } else {
+        recorder.noteSpeech({
+          ...base,
+          speechId: `voice-${step.at}`,
+          speakerRole: 'bot',
+          text: '',
+          completed: step.voice === 'stop',
+        });
+      }
+    }
+    await jest.advanceTimersByTimeAsync(20000);
+    await recorder.flush();
+    const atMs = repository.entries.map((entry) => entry.atMs);
+    expect(atMs).toEqual([...atMs].sort((a, b) => a - b));
+    return repository.entries.map((entry) => entry.text);
+  };
+
+  const deltas = (from: number, texts: string[]): Step[] =>
+    texts.map((delta, index) => ({ at: from + index * 220, delta }));
+
+  const greeting = 'こんにちは。本日の進行を担当します。';
+  const question = '録画と文字起こしを行って良いでしょうか。';
+  const thanks = 'ありがとうございます。では開始させていただきます。';
+  const conversation: Step[] = [
+    { at: 0, instruction: greeting },
+    ...deltas(2000, ['こんにちは。', '本日の', '進行を', '担当']),
+    { at: 2840, instruction: question },
+    ...deltas(3000, ['します。', '録', '画と文字起こしを', '行って良い']),
+    ...deltas(4300, ['でしょうか。']),
+    { at: 11000, participant: 'はい、大丈夫です。' },
+    { at: 15390, instruction: thanks },
+    ...deltas(17050, ['ありがとうございます。', 'では開始', 'さ', 'せて']),
+    ...deltas(17960, ['いただ', 'き', 'ます', '。']),
+  ];
+  const expected = [greeting, question, 'はい、大丈夫です。', thanks];
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('keeps each instruction on its own line in the observed event order', async () => {
+    const voices: Step[] = [
+      [1670, 2220],
+      [4220, 4960],
+      [16500, 16910],
+      [18710, 19130],
+    ].flatMap(([from, to]): Step[] => [
+      { at: from, voice: 'start' },
+      { at: to, voice: 'stop' },
+    ]);
+    expect(await replay([...conversation, ...voices])).toEqual(expected);
+  });
+
+  it('separates two instructions whose texts arrive without a pause', async () => {
+    const reAsk = 'では文字起こしはよろしいでしょうか?';
+    const start =
+      'ありがとうございます。では文字起こしだけ開始させていただきます。';
+    expect(
+      await replay([
+        { at: 0, instruction: reAsk },
+        ...deltas(1000, ['では文字起こしは', 'よろしいでしょうか?']),
+        { at: 1300, instruction: start },
+        ...deltas(1440, [
+          'ありがとうございます。',
+          'では文字起こしだけ',
+          '開始させていただきます。',
+        ]),
+      ]),
+    ).toEqual([reAsk, start]);
+  });
+
+  it('writes the same lines wherever voice events are inserted, delayed or missing', async () => {
+    let state = 1;
+    const random = (limit: number): number => {
+      state = (state * 48271) % 2147483647;
+      return state % limit;
+    };
+    for (let seed = 0; seed < 200; seed += 1) {
+      const voices: Step[] = [];
+      for (let count = random(12); count > 0; count -= 1) {
+        const at = random(20000);
+        if (random(4) !== 0) voices.push({ at, voice: 'start' });
+        if (random(4) !== 0)
+          voices.push({ at: at + random(3000), voice: 'stop' });
+      }
+      expect({
+        seed,
+        lines: await replay([...conversation, ...voices]),
+      }).toEqual({ seed, lines: expected });
+    }
+  });
+});

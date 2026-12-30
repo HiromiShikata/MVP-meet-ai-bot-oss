@@ -6,4 +6,5 @@ export type VoiceSpeech = {
   text: string;
   startedAtMs: number;
   completed: boolean;
+  instructed?: boolean;
 };
