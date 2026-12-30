@@ -432,7 +432,9 @@ export class PlaywrightMeetSessionRepository
         pathname.startsWith('/account/about');
       const signInForm =
         hostname === 'accounts.google.com' &&
-        SIGN_IN_FORM_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+        SIGN_IN_FORM_PATH_PREFIXES.some((prefix) =>
+          pathname.startsWith(prefix),
+        );
       if (
         unchangedMs >=
         (decided
