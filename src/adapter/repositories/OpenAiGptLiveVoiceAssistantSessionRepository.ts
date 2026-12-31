@@ -480,11 +480,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.outputSpeechMuted ||
         this.outputSpeechFrameHeld;
       if (heldByMute) this.outputSpeechFrameHeld = true;
-      if (this.speechAccepted && !this.speechStarted)
-        this.markSpeechStarted(
-          this.pendingSpeechTranscript === '' ||
-            this.isTranscriptConsistentWith(this.pendingSpeechText ?? ''),
-        );
+      if (
+        this.speechAccepted &&
+        !this.speechStarted &&
+        (this.pendingSpeechTranscript === '' ||
+          this.isPendingSpeechTranscriptConsistent())
+      )
+        this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
       this.updateExclusiveSpeechMute('output-speech-started');
       if (
         heldByMute &&
@@ -549,22 +551,16 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       if (this.pendingSpeechText !== null)
         this.pendingSpeechTranscript += event.delta;
       if (this.speechAccepted && !this.speechStarted) {
-        const received = this.pendingSpeechTranscript.replace(
-          /[\p{P}\s]/gu,
-          '',
-        );
-        const expected = this.pendingSpeechText?.replace(/[\p{P}\s]/gu, '');
-        const consistent =
-          received !== '' &&
-          expected !== undefined &&
-          (expected.startsWith(received) ||
-            received.includes(expected.slice(0, 4)));
-        const started = consistent;
-        if (consistent) {
-          if (started)
-            this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
-        }
+        if (this.isPendingSpeechTranscriptConsistent())
+          this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
       }
+      if (
+        this.exclusiveSpeech &&
+        this.exclusiveSpeechOutputOpen &&
+        this.pendingSpeechText !== null &&
+        !this.isPendingSpeechTranscriptConsistent()
+      )
+        this.exclusiveSpeechOutputOpen = false;
       this.updateExclusiveSpeechMute('output-transcript-received');
       if (this.botTranscriptBuffer === '') {
         this.outputSpeechStartedBeforeTranscript = this.outputSpeechActive;
@@ -710,12 +706,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   private markSpeechStarted = (allowOutputUnmute: boolean): void => {
     if (!this.speechAccepted || this.speechStarted) return;
-    if (
-      this.exclusiveSpeech &&
-      this.outputSpeechActiveAtAcceptance &&
-      !allowOutputUnmute
-    )
-      return;
     this.speechStarted = true;
     if (this.speechCompletionTimer !== null)
       clearTimeout(this.speechCompletionTimer);
@@ -784,6 +774,21 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       received !== '' &&
       (normalizedExpected.startsWith(received) ||
         received.includes(normalizedExpected.slice(0, 4)))
+    );
+  };
+
+  private isPendingSpeechTranscriptConsistent = (): boolean => {
+    const received = this.pendingSpeechTranscript.replace(/[\p{P}\s]/gu, '');
+    const expected = this.pendingSpeechText?.replace(/[\p{P}\s]/gu, '');
+    if (expected === undefined || received === '') return false;
+    if (expected.startsWith(received)) return true;
+    const firstFour = expected.slice(0, 4);
+    const sentenceStart = received.lastIndexOf(firstFour);
+    if (sentenceStart === -1) return false;
+    const sentenceTranscript = received.slice(sentenceStart);
+    return (
+      expected.startsWith(sentenceTranscript) ||
+      sentenceTranscript.startsWith(expected)
     );
   };
 
