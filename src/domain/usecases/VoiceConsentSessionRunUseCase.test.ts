@@ -1339,7 +1339,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 20500 },
+      { text: facilitator.closingText, atMs: 21500 },
     ]);
   });
 
@@ -1373,7 +1373,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 28000 },
+      { text: facilitator.closingText, atMs: 29000 },
     ]);
   });
 
@@ -1389,7 +1389,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.spokenAt).toEqual([
-      { text: expect.stringContaining('残り約10分'), atMs: 66000 },
+      { text: expect.stringContaining('残り約10分'), atMs: 67000 },
     ]);
   });
 

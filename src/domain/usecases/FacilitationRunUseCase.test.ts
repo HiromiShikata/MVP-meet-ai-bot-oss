@@ -1,5 +1,5 @@
 import {
-  ANNOUNCEMENT_AFTER_BOT_VOICE_MS,
+  QUEUED_LINE_AFTER_BOT_VOICE_MS,
   FACILITATION_QUIET_MS,
   REPLY_QUIET_MS,
   FACILITATION_TICK_MS,
@@ -384,18 +384,32 @@ describe('FacilitationRunUseCase consent hold', () => {
     useCase.onBotVoiceEnded(2000);
     await useCase.tick(2000);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + ANNOUNCEMENT_AFTER_BOT_VOICE_MS - 1);
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + ANNOUNCEMENT_AFTER_BOT_VOICE_MS);
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
     expect(spoken).toEqual(['closing']);
   });
 
-  it('speaks an agenda hand-off right after the bot voice ends, without the announcement pause', async () => {
+  it('holds an agenda hand-off until 1000 ms after the bot voice ends', async () => {
     const { useCase, spoken } = build();
     useCase.onBotVoiceStarted();
     useCase.onBotVoiceEnded(2000);
     useCase.onUtterance('次の議題へ');
-    await useCase.tick(2000);
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
+  it('counts the hold from the end of the bot voice, not from a participant utterance after it', async () => {
+    const { useCase, spoken } = build();
+    useCase.onBotVoiceStarted();
+    useCase.onBotVoiceEnded(2000);
+    await useCase.tick(2500);
+    useCase.onUtterance('次の議題へ');
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2000 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
     expect(spoken).toEqual(['handoff-b']);
   });
 });
