@@ -545,9 +545,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
-      expect(transport.mutedStates).toEqual([true, false]);
+      expect(transport.mutedStates).toEqual([true, false, true]);
       repository.endExclusiveSpeech();
-      expect(transport.mutedStates).toEqual([true, false, false]);
+      expect(transport.mutedStates).toEqual([true, false, true, false]);
     } finally {
       jest.useRealTimers();
     }
