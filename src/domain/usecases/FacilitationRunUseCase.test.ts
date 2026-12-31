@@ -206,6 +206,8 @@ describe('FacilitationRunUseCase', () => {
     ['次の議題、進めましょう', true],
     ['次の話題へ移りましょう', true],
     ['次の議題に行きましょう', true],
+    ['次の議題をお願いします。何かありますか', true],
+    ['次の議題お願いします、資料の確認はできますか', true],
   ])(
     'advances only for a next-item move request: %s',
     async (utterance, shouldAdvance) => {
