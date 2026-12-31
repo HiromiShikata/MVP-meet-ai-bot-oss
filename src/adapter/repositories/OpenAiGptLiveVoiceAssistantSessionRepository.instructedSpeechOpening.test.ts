@@ -174,7 +174,6 @@ describe('instructed speech opening', () => {
     expect(resolved).toBe(false);
     expect(instructionCount(transport)).toBe(2);
     expect(recordEvent).toHaveBeenCalledWith({
-      atMs: expect.any(Number),
       type: 'local.instructed_speech.unheard',
       reinstructed: true,
     });
@@ -188,7 +187,6 @@ describe('instructed speech opening', () => {
     await jest.advanceTimersByTimeAsync(1500);
     await speaking;
     expect(recordEvent).toHaveBeenCalledWith({
-      atMs: expect.any(Number),
       type: 'local.instructed_speech.unheard',
       reinstructed: false,
     });
@@ -212,11 +210,11 @@ describe('instructed speech opening', () => {
       '録画と文字起こしを開始します。',
       'unless-participant-answers',
     );
-    acceptInstruction(transport);
     transport.handler?.({
       type: 'session.output_transcript.delta',
       delta: '録画と文字起こしを開始します。',
     });
+    acceptInstruction(transport);
     transport.handler?.({ type: 'local.output_speech.stopped' });
     repository.startReAsk();
     transport.handler?.({ type: 'local.input_speech.started' });
@@ -323,6 +321,7 @@ describe('instructed speech opening', () => {
       expect(transport.mutedStates.at(-1)).toBe(false);
       await jest.advanceTimersByTimeAsync(1);
       await speaking;
+      expect(transport.mutedStates.at(-1)).toBe(true);
       expect(instructionCount(transport)).toBe(1);
     },
   );
@@ -339,12 +338,16 @@ describe('instructed speech opening', () => {
       type: 'session.output_transcript.delta',
       delta: '録画',
     });
-    expect(transport.mutedStates).toEqual([true, false]);
+    expect(transport.mutedStates).toEqual([true]);
     transport.handler?.({ type: 'local.output_speech.stopped' });
+    transport.handler?.({ type: 'local.output_speech.started' });
+    expect(transport.mutedStates).toEqual([true, false]);
     transport.handler?.({
       type: 'session.output_transcript.delta',
       delta: 'と文字起こしを開始します。',
     });
+    expect(transport.mutedStates).toEqual([true, false]);
+    transport.handler?.({ type: 'local.output_speech.stopped' });
     await jest.advanceTimersByTimeAsync(1500);
     await speaking;
   });
@@ -367,10 +370,15 @@ describe('instructed speech opening', () => {
       type: 'session.output_transcript.delta',
       delta: '録画と',
     });
+    expect(transport.mutedStates).toEqual([true]);
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: '文',
+    });
     expect(transport.mutedStates).toEqual([true, false]);
     transport.handler?.({
       type: 'session.output_transcript.delta',
-      delta: '文字起こしを開始します。',
+      delta: '字起こしを開始します。',
     });
     transport.handler?.({ type: 'local.output_speech.stopped' });
     await jest.advanceTimersByTimeAsync(1500);

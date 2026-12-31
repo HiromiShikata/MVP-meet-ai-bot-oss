@@ -1740,7 +1740,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       expect(
         speeches.filter(
           (speech) =>
-            speech.speakerRole === 'bot' && speech.instructed !== true,
+            speech.speakerRole === 'bot' &&
+            speech.instructed !== true &&
+            speech.text !== '',
         ),
       ).toEqual([
         expect.objectContaining({
