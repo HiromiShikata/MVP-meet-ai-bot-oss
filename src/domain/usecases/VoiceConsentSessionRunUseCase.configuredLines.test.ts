@@ -325,8 +325,10 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     const session = new ConfiguredLinesSession();
     session.replies = [
       { reply: 'unclear', utterance: '録画は結構ですので', atMs: 1_001 },
+      { reply: 'ok', utterance: 'はい', atMs: 1_002 },
     ];
-    const question = '録画は結構ですので、録画と文字起こしを行ってよいでしょうか？';
+    const question =
+      '録画は結構ですので、録画と文字起こしを行ってよいでしょうか？';
 
     await expect(
       build(session, {
@@ -336,10 +338,11 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
           spokenLines: { ...config.spokenLines, consentBoth: question },
         },
       }).requestRecordingConsent(),
-    ).resolves.toBe('not-granted');
+    ).resolves.toBe('transcription-only');
     expect(session.spoken).toEqual([
       question,
-      'configured refused both',
+      'configured transcription question',
+      'configured granted transcription only',
     ]);
   });
 });
