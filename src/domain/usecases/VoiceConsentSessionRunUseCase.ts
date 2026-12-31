@@ -288,13 +288,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       if (speech.completed)
         this.facilitation?.onSpeechEnded(speech.startedAtMs);
       else {
-        this.facilitation?.onSpeechStarted();
+        this.facilitation?.onSpeechStarted(speech.startedAtMs);
         if (speech.text !== '')
           this.facilitation?.onParticipantWords(this.options.now());
       }
     } else if (speech.text === '') {
       if (speech.completed) this.facilitation?.onBotVoiceEnded();
       else this.facilitation?.onBotVoiceStarted();
+    } else if (speech.instructed !== true) {
+      this.facilitation?.onSelfSpokenText({
+        speechId: speech.speechId,
+        startedAtMs: speech.startedAtMs,
+        text: speech.text,
+      });
     }
     this.options.conversationRecorder?.noteSpeech(speech);
   };

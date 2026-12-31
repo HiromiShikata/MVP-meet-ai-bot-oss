@@ -390,8 +390,14 @@ describe('FacilitationRunUseCase when GPT-Live names the next agenda item itself
   const requestedConfig: FacilitatorConfig = {
     ...config,
     agenda: [
-      { title: '新サービスのお見積もり', handOffText: '次は新サービスのお見積もりです。' },
-      { title: '来月の定例日程', handOffText: '次の議題は、来月の定例日程です。' },
+      {
+        title: '新サービスのお見積もり',
+        handOffText: '次は新サービスのお見積もりです。',
+      },
+      {
+        title: '来月の定例日程',
+        handOffText: '次の議題は、来月の定例日程です。',
+      },
     ],
   };
   const REQUEST_STARTED_MS = 77410;

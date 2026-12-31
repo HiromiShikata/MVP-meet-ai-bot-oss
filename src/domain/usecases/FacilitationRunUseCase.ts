@@ -34,7 +34,19 @@ type QueuedLine = {
   text: string;
   waitsForOwedAnswer: boolean;
   agendaIndex: number | null;
+  requestStartedAtMs: number | null;
 };
+
+export type SelfSpokenText = {
+  speechId: string;
+  startedAtMs: number;
+  text: string;
+};
+
+const SELF_SPOKEN_TEXT_LIMIT = 20;
+
+const normalizeForMatch = (text: string): string =>
+  text.replace(/[\s\p{P}]/gu, '');
 
 export class FacilitationRunUseCase {
   private readonly queue: QueuedLine[] = [];
@@ -45,6 +57,8 @@ export class FacilitationRunUseCase {
   private agendaIndex = 1;
   private lastSpeechActivityAtMs = Number.NEGATIVE_INFINITY;
   private participantSpeechActive = false;
+  private participantSpeechStartedAtMs: number | null = null;
+  private readonly selfSpokenTexts = new Map<string, SelfSpokenText>();
   private lastParticipantWordsAtMs = Number.NEGATIVE_INFINITY;
   private answerOwedSinceMs: number | null = null;
   private answerOwedAwaitsVoiceEnd = false;
@@ -73,8 +87,9 @@ export class FacilitationRunUseCase {
     this.lastSpeechActivityAtMs = Math.max(this.lastSpeechActivityAtMs, atMs);
   };
 
-  onSpeechStarted = (): void => {
+  onSpeechStarted = (startedAtMs?: number): void => {
     this.participantSpeechActive = true;
+    this.participantSpeechStartedAtMs = startedAtMs ?? null;
   };
 
   onSpeechEnded = (atMs: number): void => {
@@ -115,7 +130,24 @@ export class FacilitationRunUseCase {
       return;
     }
     this.agendaIndex += 1;
-    this.queueReply(item.handOffText, this.agendaIndex);
+    this.queueReply(
+      item.handOffText,
+      this.agendaIndex,
+      this.participantSpeechStartedAtMs,
+    );
+    this.settleHandOffsBySelfSpeech();
+  };
+
+  onSelfSpokenText = (spoken: SelfSpokenText): void => {
+    if (this.stopped) return;
+    this.selfSpokenTexts.delete(spoken.speechId);
+    this.selfSpokenTexts.set(spoken.speechId, spoken);
+    if (this.selfSpokenTexts.size > SELF_SPOKEN_TEXT_LIMIT) {
+      const oldestSpeechId = this.selfSpokenTexts.keys().next().value;
+      if (oldestSpeechId !== undefined)
+        this.selfSpokenTexts.delete(oldestSpeechId);
+    }
+    this.settleHandOffsBySelfSpeech();
   };
 
   holdUntilConsentSettled = (): void => {
@@ -153,6 +185,7 @@ export class FacilitationRunUseCase {
   private queueReply = (
     text: string,
     agendaIndex: number | null = null,
+    requestStartedAtMs: number | null = null,
   ): void => {
     const firstAnnouncement = this.queue.findIndex(
       (line) => line.waitsForOwedAnswer,
@@ -160,12 +193,36 @@ export class FacilitationRunUseCase {
     this.queue.splice(
       firstAnnouncement === -1 ? this.queue.length : firstAnnouncement,
       0,
-      { text, waitsForOwedAnswer: false, agendaIndex },
+      { text, waitsForOwedAnswer: false, agendaIndex, requestStartedAtMs },
     );
   };
 
   private queueAnnouncement = (text: string): void => {
-    this.queue.push({ text, waitsForOwedAnswer: true, agendaIndex: null });
+    this.queue.push({
+      text,
+      waitsForOwedAnswer: true,
+      agendaIndex: null,
+      requestStartedAtMs: null,
+    });
+  };
+
+  private settleHandOffsBySelfSpeech = (): void => {
+    for (const line of [...this.queue]) {
+      const { agendaIndex, requestStartedAtMs } = line;
+      if (agendaIndex === null || requestStartedAtMs === null) continue;
+      const title = this.options.config.agenda[agendaIndex - 1]?.title;
+      if (title === undefined) continue;
+      const titleText = normalizeForMatch(title);
+      const namedItemSpoken = [...this.selfSpokenTexts.values()].some(
+        (spoken) =>
+          spoken.startedAtMs >= requestStartedAtMs &&
+          normalizeForMatch(spoken.text).includes(titleText),
+      );
+      const queueIndex = this.queue.indexOf(line);
+      if (!namedItemSpoken || queueIndex === -1) continue;
+      this.queue.splice(queueIndex, 1);
+      this.options.onAgendaAdvanced?.(agendaIndex - 1);
+    }
   };
 
   private isAnswerOwed = (nowMs: number): boolean =>
