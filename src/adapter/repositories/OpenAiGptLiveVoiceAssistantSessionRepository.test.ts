@@ -756,6 +756,11 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
           text: '',
           completed: false,
         }),
+        expect.objectContaining({
+          speakerRole: 'bot',
+          text: '',
+          completed: true,
+        }),
       ]);
     } finally {
       jest.useRealTimers();
