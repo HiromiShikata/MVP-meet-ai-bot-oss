@@ -161,7 +161,7 @@ const internalFacilitator: FacilitatorConfig = {
   internalSpeakerNames: ['Example Host'],
   externalSpeakerNames: ['Guest Taro'],
   externalGuestCount: 1,
-  internalGuestNamesComplete: false,
+  internalGuestNames: [],
 };
 
 describe('VoiceConsentSessionRunUseCase', () => {
@@ -603,7 +603,7 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
         internalSpeakerNames: [],
         externalSpeakerNames: ['Guest Taro'],
         externalGuestCount: 1,
-        internalGuestNamesComplete: false,
+        internalGuestNames: [],
       },
     });
     useCase.noteCaption(guestAnswerCaption);
@@ -1114,7 +1114,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     internalSpeakerNames: ['Example Host'],
     externalSpeakerNames: ['Guest Taro'],
     externalGuestCount: 1,
-    internalGuestNamesComplete: false,
+    internalGuestNames: [],
   };
 
   it('speaks the greeting before the consent question', async () => {
@@ -1651,7 +1651,7 @@ describe('recording acknowledgement timing contract', () => {
 describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
   type GuestFields = {
     externalGuestCount?: number;
-    internalGuestNamesComplete?: boolean;
+    internalGuestNames?: string[][];
   };
 
   type Meeting = {
@@ -1664,9 +1664,12 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     caption?: string;
   };
 
-  const completeGuests = (externalGuestCount: number): GuestFields => ({
+  const invitedGuests = (
+    externalGuestCount: number,
+    internalGuestNames: string[][] = [['Hanako Aoyama']],
+  ): GuestFields => ({
     externalGuestCount,
-    internalGuestNamesComplete: true,
+    internalGuestNames,
   });
 
   const answerYes = async (meeting: Meeting) => {
@@ -1689,10 +1692,10 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         internalSpeakerNames: meeting.internal ?? ['Hanako Aoyama'],
         externalSpeakerNames: meeting.external ?? [],
         externalGuestCount: undefined,
-        internalGuestNamesComplete: undefined,
+        internalGuestNames: undefined,
         ...(meeting.guests ?? {
           externalGuestCount: 1,
-          internalGuestNamesComplete: false,
+          internalGuestNames: [],
         }),
       },
       captions:
@@ -1774,13 +1777,13 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         { internal: [configured], caption: shown },
         {
           internal: [configured],
-          guests: completeGuests(1),
+          guests: invitedGuests(1, [[configured]]),
           participants: [shown],
           caption: shown,
         },
         {
           internal: ['Ichiro Midori', configured],
-          guests: completeGuests(1),
+          guests: invitedGuests(1, [['Ichiro Midori']]),
           participants: ['Ichiro Midori', shown],
           active: [shown],
         },
@@ -1801,7 +1804,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       'the meeting has only internal people',
       {
         internal: ['Hanako Aoyama', 'Ichiro Midori'],
-        guests: completeGuests(2),
+        guests: invitedGuests(2, [['Hanako Aoyama'], ['Ichiro Midori']]),
         participants: ['aoyama hanako', 'MIDORI ICHIRO'],
         active: ['aoyama hanako'],
       },
@@ -1818,7 +1821,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       'no one matches an internal name although one external guest is expected',
       {
         internal: ['青山 花子'],
-        guests: completeGuests(1),
+        guests: invitedGuests(1, [['青山 花子']]),
         participants: ['Hanako Aoyama'],
         caption: 'Hanako Aoyama',
       },
@@ -1827,7 +1830,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       'no one matches an internal name and several people are present',
       {
         internal: ['青山 花子'],
-        guests: completeGuests(5),
+        guests: invitedGuests(5, [['青山 花子']]),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1839,14 +1842,14 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'the answerer is unknown although the guest counts allow one',
       {
-        guests: completeGuests(1),
+        guests: invitedGuests(1),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
       },
     ],
     [
       'no external guest was invited',
       {
-        guests: completeGuests(0),
+        guests: invitedGuests(0),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1854,7 +1857,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'more people match no internal name than external guests were invited',
       {
-        guests: completeGuests(1),
+        guests: invitedGuests(1),
         participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Saburo Kaede'],
         caption: 'Jiro Sakurai',
       },
@@ -1862,10 +1865,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'some internal guest has no name',
       {
-        guests: {
-          externalGuestCount: 1,
-          internalGuestNamesComplete: false,
-        },
+        guests: invitedGuests(1, [['Hanako Aoyama'], []]),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1873,13 +1873,13 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'externalGuestCount is absent',
       {
-        guests: { internalGuestNamesComplete: true },
+        guests: { internalGuestNames: [['Hanako Aoyama']] },
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
     ],
     [
-      'internalGuestNamesComplete is absent',
+      'internalGuestNames is absent',
       {
         guests: { externalGuestCount: 1 },
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
@@ -1910,7 +1910,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       'the answerer is the bot under another word order',
       {
         bot: 'Meeting Helper',
-        guests: completeGuests(1),
+        guests: invitedGuests(1),
         participants: ['Hanako Aoyama', 'helper meeting'],
         active: ['helper meeting'],
       },
@@ -1932,7 +1932,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'the only outsider answers and one external guest is expected',
       {
-        guests: completeGuests(1),
+        guests: invitedGuests(1),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1940,7 +1940,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'there are as many outsiders as invited external guests',
       {
-        guests: completeGuests(2),
+        guests: invitedGuests(2),
         participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Saburo Kaede'],
         active: ['Saburo Kaede'],
       },
@@ -1948,7 +1948,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'there are fewer outsiders than invited external guests',
       {
-        guests: completeGuests(3),
+        guests: invitedGuests(3),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         active: ['Jiro Sakurai'],
       },
@@ -1957,7 +1957,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       'the internal person present is shown in another word order',
       {
         internal: ['青山 花子'],
-        guests: completeGuests(1),
+        guests: invitedGuests(1, [['青山 花子']]),
         participants: ['花子\u3000青山', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1965,7 +1965,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'the caption names an outsider who is spelled unlike every participant',
       {
-        guests: completeGuests(1),
+        guests: invitedGuests(1),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'J. Sakurai',
       },
@@ -1978,13 +1978,10 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     ['neither guest field', {}],
     ['only externalGuestCount', { externalGuestCount: 1 }],
     [
-      'only internalGuestNamesComplete true',
-      { internalGuestNamesComplete: true },
+      'only internalGuestNames with a guest',
+      { internalGuestNames: [['Hanako Aoyama']] },
     ],
-    [
-      'only internalGuestNamesComplete false',
-      { internalGuestNamesComplete: false },
-    ],
+    ['only an empty internalGuestNames', { internalGuestNames: [] }],
   ];
 
   it.each(incompleteGuestFields)(
@@ -2029,6 +2026,177 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
   const longName = longNameWords.join(' ');
   const reorderedLongName = [...longNameWords].reverse().join(' ');
 
+  const outsiderAnswers = (
+    internalGuestNames: string[][],
+    participants: string[],
+    answerer = 'Jiro Sakurai',
+  ): Meeting => ({
+    internal: ['Saburo Kaede'],
+    guests: invitedGuests(1, internalGuestNames),
+    participants,
+    caption: answerer,
+  });
+
+  it.each<[string, Meeting, Meeting]>([
+    [
+      'an internal guest is shown under an unknown name before the external guest joins',
+      outsiderAnswers(
+        [['Hanako Aoyama']],
+        ['Saburo Kaede', 'Hana (Sales)'],
+        'Hana (Sales)',
+      ),
+      outsiderAnswers(
+        [['Hanako Aoyama', 'Hana (Sales)']],
+        ['Saburo Kaede', 'Hana (Sales)', 'Jiro Sakurai'],
+      ),
+    ],
+    [
+      'one invited internal guest is absent',
+      outsiderAnswers(
+        [['Hanako Aoyama'], ['Ichiro Midori']],
+        ['Hanako Aoyama', 'Jiro Sakurai'],
+      ),
+      outsiderAnswers(
+        [['Hanako Aoyama'], ['Ichiro Midori']],
+        ['Hanako Aoyama', 'Ichiro Midori', 'Jiro Sakurai'],
+      ),
+    ],
+    [
+      'two guests can only match the same single present person',
+      outsiderAnswers(
+        [['Hanako Aoyama'], ['Hanako Aoyama', 'H Aoyama']],
+        ['Hanako Aoyama', 'Jiro Sakurai'],
+      ),
+      outsiderAnswers(
+        [['Hanako Aoyama'], ['Hanako Aoyama', 'H Aoyama']],
+        ['Hanako Aoyama', 'H Aoyama', 'Jiro Sakurai'],
+      ),
+    ],
+    [
+      'an invited guest has an empty name list',
+      outsiderAnswers(
+        [['Hanako Aoyama'], []],
+        ['Hanako Aoyama', 'Jiro Sakurai'],
+      ),
+      outsiderAnswers([['Hanako Aoyama']], ['Hanako Aoyama', 'Jiro Sakurai']),
+    ],
+    [
+      'no internal guest was invited',
+      outsiderAnswers([], ['Saburo Kaede', 'Jiro Sakurai']),
+      outsiderAnswers(
+        [['Hanako Aoyama']],
+        ['Saburo Kaede', 'Hanako Aoyama', 'Jiro Sakurai'],
+      ),
+    ],
+  ])(
+    'judges by the invited internal guests present: not when %s',
+    async (_situation, notExternal, external) => {
+      expectNoRecording(await answerYes(notExternal));
+      await expect(answerYes(external)).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  it.each<[string, string[][], string[]]>([
+    [
+      'all invited guests are present with one outsider',
+      [['Hanako Aoyama'], ['Ichiro Midori']],
+      ['Hanako Aoyama', 'Ichiro Midori', 'Jiro Sakurai'],
+    ],
+    [
+      'a guest is shown under another of the listed names',
+      [['青山 花子', 'Hanako Aoyama', 'haoyama']],
+      ['aoyama hanako', 'Jiro Sakurai'],
+    ],
+    [
+      'the bot and the configured internal person are present as well',
+      [['Hanako Aoyama']],
+      ['Facilitator', 'Saburo Kaede', 'Hanako Aoyama', 'Jiro Sakurai'],
+    ],
+    [
+      'a guest has a 30-word name shown in another order',
+      [[longName]],
+      [reorderedLongName, 'Jiro Sakurai'],
+    ],
+  ])(
+    'records an outsider when %s',
+    async (_situation, guests, participants) => {
+      await expect(
+        answerYes(outsiderAnswers(guests, participants)),
+      ).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  const firstGuest = ['Hanako Aoyama', 'H Aoyama'];
+  const secondGuest = ['Hanako Aoyama'];
+
+  it.each<[string, string[][], string[]]>([
+    [
+      'the flexible guest is listed first',
+      [firstGuest, secondGuest],
+      ['Hanako Aoyama', 'H Aoyama'],
+    ],
+    [
+      'the flexible guest is listed last',
+      [secondGuest, firstGuest],
+      ['Hanako Aoyama', 'H Aoyama'],
+    ],
+    [
+      'the flexible guest is listed first and people joined in reverse order',
+      [firstGuest, secondGuest],
+      ['H Aoyama', 'Hanako Aoyama'],
+    ],
+    [
+      'the flexible guest is listed last and people joined in reverse order',
+      [secondGuest, firstGuest],
+      ['H Aoyama', 'Hanako Aoyama'],
+    ],
+    [
+      'two earlier guests both have to move to another person',
+      [
+        ['Hanako Aoyama', 'Ichiro Midori'],
+        ['Ichiro Midori', 'Shiro Tsubaki'],
+        ['Hanako Aoyama'],
+      ],
+      ['Hanako Aoyama', 'Ichiro Midori', 'Shiro Tsubaki'],
+    ],
+  ])(
+    'assigns each guest a different present person when %s',
+    async (_situation, guests, present) => {
+      await expect(
+        answerYes(outsiderAnswers(guests, [...present, 'Jiro Sakurai'])),
+      ).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  it('judges a name found only in internalGuestNames internal', async () => {
+    const result = await answerYes({
+      internal: ['Saburo Kaede'],
+      guests: invitedGuests(1, [['青山 花子', 'Hanako Aoyama']]),
+      participants: ['aoyama hanako', 'Jiro Sakurai'],
+      caption: 'aoyama hanako',
+    });
+
+    expectNoRecording(result);
+    expect(result.judgements).toContain('internal');
+  });
+
+  it('does not judge a configured external name external when it is also a guest name', async () => {
+    const meeting = {
+      external: ['Jiro Sakurai'],
+      caption: 'Jiro Sakurai',
+    };
+
+    expectNoRecording(
+      await answerYes({
+        ...meeting,
+        guests: invitedGuests(1, [['Sakurai Jiro']]),
+      }),
+    );
+    await expect(
+      answerYes({ ...meeting, guests: invitedGuests(1) }),
+    ).resolves.toEqual(recordedAsExternal);
+  });
+
   it.each([
     ['in another order', reorderedLongName],
     ['in another order without spaces', reorderedLongName.replaceAll(' ', '')],
@@ -2051,7 +2219,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
 
     const internal = await answerYes({
       internal: [longName],
-      guests: completeGuests(1),
+      guests: invitedGuests(1, [[longName]]),
       participants: [shown, 'Jiro Sakurai'],
       active: [shown],
     });
@@ -2073,7 +2241,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
 
   it.each<[string, Meeting]>([
     ['an external guest named in the config', { external: ['Jiro Sakurai'] }],
-    ['an outsider within the guest count', { guests: completeGuests(2) }],
+    ['an outsider within the guest count', { guests: invitedGuests(2) }],
   ])(
     'records %s while a participant has a 30-word display name',
     async (_who, meeting) => {

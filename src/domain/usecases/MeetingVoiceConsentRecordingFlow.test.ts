@@ -46,7 +46,7 @@ const facilitator: FacilitatorConfig = {
   internalSpeakerNames: [],
   externalSpeakerNames: ['Guest'],
   externalGuestCount: 1,
-  internalGuestNamesComplete: false,
+  internalGuestNames: [],
 };
 
 class FlowMeetSession implements MeetSessionRepository {
@@ -111,8 +111,14 @@ class FlowVoiceSession implements VoiceAssistantSessionRepository {
   speak = async (text: string): Promise<void> => {
     this.events.push(`speak:${text}`);
   };
-  waitForConsentReply = async (): Promise<VoiceConsentReplyEvent | null> =>
-    this.replies.shift() ?? null;
+  emptyReplyCount = 0;
+  waitForConsentReply = async (): Promise<VoiceConsentReplyEvent | null> => {
+    const reply = this.replies.shift() ?? null;
+    if (reply === null) this.emptyReplyCount += 1;
+    if (this.emptyReplyCount > 100)
+      throw new Error('consent was still unanswered after 100 empty replies');
+    return reply;
+  };
   startReAsk = (): void => undefined;
   participantSpokeSinceReAskStarted = (): boolean => false;
   listenForUtterances = (listener: (event: VoiceUtterance) => void): void => {
@@ -158,6 +164,14 @@ const config = (): MeetingSessionConfig => ({
   chatMessage: null,
 });
 
+const boundedSleep = (): (() => Promise<void>) => {
+  let sleepCalls = 0;
+  return async (): Promise<void> => {
+    sleepCalls += 1;
+    if (sleepCalls > 100) throw new Error('fake clock exceeded 100 sleeps');
+  };
+};
+
 describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
   it('starts greeting and consent without waiting for caption setup to finish', async () => {
     const events: string[] = [];
@@ -177,7 +191,7 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
       consentRecordRepository: { append: async (): Promise<void> => undefined },
       costLimitUsd: 10,
       now: () => 1000,
-      sleep: async (): Promise<void> => undefined,
+      sleep: boundedSleep(),
       isStopped: () => false,
       log: (): void => undefined,
       facilitator: { ...facilitator, greetingText: 'こんにちは。' },
@@ -211,7 +225,7 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
       consentRecordRepository: { append: async (): Promise<void> => undefined },
       costLimitUsd: 10,
       now: () => 1000,
-      sleep: async (): Promise<void> => undefined,
+      sleep: boundedSleep(),
       isStopped: () => false,
       log: (): void => undefined,
       facilitator: { ...facilitator, botImagePath: '/bot.png' },
@@ -275,7 +289,9 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
         now: () => 1000,
         sleep: async (): Promise<void> => {
           sleepCalls += 1;
-          if (sleepCalls > 0) stopped = true;
+          if (sleepCalls > 100)
+            throw new Error('fake clock exceeded 100 sleeps');
+          stopped = true;
         },
         isStopped: () => stopped,
         log: (): void => undefined,
@@ -310,7 +326,8 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
       now: () => 1000,
       sleep: async (): Promise<void> => {
         sleepCalls += 1;
-        if (sleepCalls > 0) stopped = true;
+        if (sleepCalls > 100) throw new Error('fake clock exceeded 100 sleeps');
+        stopped = true;
       },
       isStopped: () => stopped,
       log: (): void => undefined,

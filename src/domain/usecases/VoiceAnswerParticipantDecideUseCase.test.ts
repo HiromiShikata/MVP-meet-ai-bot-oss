@@ -200,7 +200,7 @@ describe('VoiceAnswerParticipantDecideUseCase', () => {
         internalSpeakerNames: testCase.internalNames,
         externalSpeakerNames: testCase.externalNames,
         externalGuestCount: 1,
-        internalGuestNamesComplete: false,
+        internalGuestNames: [],
       });
       expect({ name: testCase.name, ...decision }).toEqual({
         name: testCase.name,
@@ -298,7 +298,7 @@ describe('VoiceAnswerParticipantDecideUseCase', () => {
         internalSpeakerNames: testCase.internalNames,
         externalSpeakerNames: testCase.externalNames,
         externalGuestCount: 1,
-        internalGuestNamesComplete: false,
+        internalGuestNames: [],
       });
       expect({ name: testCase.name, ...decision }).toEqual({
         name: testCase.name,

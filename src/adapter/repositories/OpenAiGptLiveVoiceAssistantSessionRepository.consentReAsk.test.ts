@@ -71,7 +71,7 @@ const startConsent = async () => {
       internalSpeakerNames: ['Example Host'],
       externalSpeakerNames: ['Guest Taro'],
       externalGuestCount: 1,
-      internalGuestNamesComplete: false,
+      internalGuestNames: [],
     },
     participantDirectory: {
       listOtherParticipantNames: async () => ['Guest Taro'],
