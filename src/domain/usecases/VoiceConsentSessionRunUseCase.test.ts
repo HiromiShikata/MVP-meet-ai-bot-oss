@@ -1905,15 +1905,6 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         active: ['helper meeting'],
       },
     ],
-    [
-      'the active speaker is internal while the caption shows the external guest',
-      {
-        external: ['Jiro Sakurai'],
-        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
-        active: ['Hanako Aoyama'],
-        caption: 'Jiro Sakurai',
-      },
-    ],
   ])('does not record when %s', async (_situation, meeting) => {
     expectNoRecording(await answerYes(meeting));
   });
@@ -2006,6 +1997,25 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         external: ['Jiro Sakurai'],
         participants: ['Jiro Sakurai', 'Saburo Kaede', 'Ken (Design)'],
         active: ['Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'the caption names the external guest while an internal person is the active speaker',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        active: ['Hanako Aoyama'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'the caption names the external guest while the listed internal host is the active speaker',
+      {
+        internal: ['Saburo Kaede'],
+        external: ['Jiro Sakurai'],
+        participants: ['Saburo Kaede', 'Jiro Sakurai'],
+        active: ['Saburo Kaede'],
         caption: 'Jiro Sakurai',
       },
     ],
