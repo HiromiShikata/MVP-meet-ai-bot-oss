@@ -511,10 +511,27 @@ export class ConversationRecordUseCase implements ConversationRecorder {
   private showCaption = async (utterance: Utterance): Promise<void> => {
     const text = this.utteranceText(utterance).replace(/^[\p{P}\s]+/u, '');
     if (text === '' || !utterance.captionAllowed) return;
-    await this.options.screen?.showCaption({
-      speakerName: utterance.speakerName,
-      text,
-    });
+    await this.presentOrLog('caption', () =>
+      this.options.screen?.showCaption({
+        speakerName: utterance.speakerName,
+        text,
+      }),
+    );
+  };
+
+  private presentOrLog = async (
+    presentation: string,
+    present: () => Promise<void> | undefined,
+  ): Promise<void> => {
+    try {
+      await present();
+    } catch (error) {
+      this.options.log(
+        `Failed to show ${presentation} on the meeting screen; recording continues: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   };
 
   private refreshFrame = async (): Promise<void> => {
@@ -524,7 +541,9 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       speakerName = await this.participantSpeakerName(null);
     if (speakerName === this.shownSpeakerName) return;
     this.shownSpeakerName = speakerName;
-    await this.options.screen?.showActiveSpeaker(speakerName);
+    await this.presentOrLog('active speaker', () =>
+      this.options.screen?.showActiveSpeaker(speakerName),
+    );
   };
 
   private writeEntry = (entry: ConversationLogEntry): void => {
