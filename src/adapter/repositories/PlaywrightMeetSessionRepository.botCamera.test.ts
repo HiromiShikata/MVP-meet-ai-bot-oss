@@ -79,31 +79,33 @@ describe('PlaywrightMeetSessionRepository bot camera', () => {
   });
 
   it.each([
-    { name: 'CDP without voice audio devices', cdp: true, voice: false },
-    { name: 'CDP with voice audio devices', cdp: true, voice: true },
     {
-      name: 'new browser without voice audio devices',
-      cdp: false,
-      voice: false,
+      name: 'attached Chrome',
+      cdp: true,
+      botImageDataUrl: 'data:image/png;base64,image',
+      expectedInitScriptCount: 2,
     },
-    { name: 'new browser with voice audio devices', cdp: false, voice: true },
+    {
+      name: 'persistent context with a configured image',
+      cdp: false,
+      botImageDataUrl: 'data:image/png;base64,image',
+      expectedInitScriptCount: 1,
+    },
+    {
+      name: 'persistent context without an image',
+      cdp: false,
+      botImageDataUrl: null,
+      expectedInitScriptCount: 0,
+    },
   ])(
-    'registers the bot camera script after audio setup on every launch path: $name',
-    async ({ cdp, voice }) => {
+    'registers the bot camera script correctly on the $name launch path',
+    async ({ cdp, botImageDataUrl, expectedInitScriptCount }) => {
       const addInitScript = jest.fn(async (script: unknown) => {
         void script;
       });
       const page = { addInitScript } as unknown as Page;
       const repository = createRepository(page, {
-        botImageDataUrl: 'data:image/png;base64,image',
-        voiceAudioDevices: voice
-          ? {
-              speakerSinkName: 'speaker',
-              meetingAudioSourceName: 'meeting',
-              micSinkName: 'mic',
-              micCaptureSourceName: 'capture',
-            }
-          : undefined,
+        botImageDataUrl,
         chromeCdpEndpoint: cdp ? 'http://127.0.0.1:9222' : null,
       });
       (repository as unknown as { page: Page | null }).page = null;
@@ -150,18 +152,22 @@ describe('PlaywrightMeetSessionRepository bot camera', () => {
           .spyOn(chromium, 'launchPersistentContext')
           .mockResolvedValue(context as never);
         await repository.launch('/unused', null);
-        expect(installAudioRouting).toHaveBeenCalledWith(page);
+        expect(installAudioRouting).not.toHaveBeenCalled();
       }
 
-      expect(addInitScript).toHaveBeenCalledTimes(2);
-      expect(addInitScript.mock.invocationCallOrder[0]).toBeLessThan(
-        addInitScript.mock.invocationCallOrder[1],
-      );
-      expect(addInitScript.mock.calls[1][0]).toBe(
-        buildBotCameraScript({
-          botImageDataUrl: 'data:image/png;base64,image',
-        }),
-      );
+      expect(addInitScript).toHaveBeenCalledTimes(expectedInitScriptCount);
+      if (cdp) {
+        expect(addInitScript.mock.invocationCallOrder[0]).toBeLessThan(
+          addInitScript.mock.invocationCallOrder[1],
+        );
+      }
+      if (botImageDataUrl !== null) {
+        expect(addInitScript.mock.calls.at(-1)?.[0]).toBe(
+          buildBotCameraScript({
+            botImageDataUrl,
+          }),
+        );
+      }
     },
   );
 });
