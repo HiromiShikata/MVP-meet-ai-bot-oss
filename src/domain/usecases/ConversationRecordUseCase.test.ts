@@ -882,6 +882,60 @@ describe('one line per spoken utterance under unreliable voice detection', () =>
 });
 
 describe('instructed bot speech timing', () => {
+  it('keeps the bot line start when participant speech overlaps bot voice', async () => {
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: null,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => 1000,
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech({
+      speechId: 'instruction',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 100,
+      completed: false,
+      instructed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'bot-voice',
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: 200,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'participant',
+      speakerRole: 'participant',
+      text: 'はい。',
+      startedAtMs: 300,
+      completed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'bot-voice',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 400,
+      completed: true,
+    });
+
+    await recorder.flush();
+
+    expect(repository.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: '次の案内です。', atMs: 200 }),
+      ]),
+    );
+  });
+
   it('uses the later voice start after a paused earlier bot line', async () => {
     const repository = new FakeConversationLogRepository();
     const recorder = new ConversationRecordUseCase({
