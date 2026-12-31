@@ -192,8 +192,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
 
       let resolved = false;
       void repository.speak('closing').then(() => (resolved = true));
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await Promise.resolve();
       expect(resolved).toBe(true);
     } finally {
@@ -369,7 +371,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       await jest.advanceTimersByTimeAsync(1000);
       expect(resolved).toBe(false);
       transport.handler?.({ type: 'local.output_speech.stopped' });
-      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(1500);
 
       expect(resolved).toBe(true);
     } finally {
@@ -1027,6 +1029,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       await repository.open({ instructions: 'listen' });
       const speaking = repository.speak('再接続後にもこの文を話します。');
       await Promise.resolve();
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({
         type: 'error',
@@ -1035,6 +1038,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'session.closed' });
       await jest.advanceTimersByTimeAsync(10);
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
 
       expect(fetch).toHaveBeenCalledTimes(2);
@@ -1098,6 +1102,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       });
       await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS);
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
       await closing;
 
@@ -1599,8 +1604,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS);
       transport.handler?.({ type: 'local.input_speech.stopped' });
       await jest.advanceTimersByTimeAsync(COMPLETE_ANSWER_SETTLE_MS);
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
       expect(
         transport.events.filter(
@@ -1640,8 +1647,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       await jest.advanceTimersByTimeAsync(1);
       expect(appended()).toHaveLength(1);
 
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
     } finally {
       jest.useRealTimers();
@@ -1677,8 +1686,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
         delta: '見せてください',
       });
       await jest.advanceTimersByTimeAsync(COMPLETE_ANSWER_SETTLE_MS);
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
     } finally {
       jest.useRealTimers();
@@ -1711,6 +1722,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     const repository = buildRepository(transport);
     await repository.open({ instructions: 'listen' });
     const speaking = repository.speak('質問です');
+    acceptLastSpeech(transport);
     await Promise.resolve();
     transport.handler?.({ type: 'local.output_speech.started' });
     transport.handler?.({ type: 'local.output_speech.stopped' });
@@ -1746,6 +1758,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       }),
     );
     expect(appendedEvent).not.toHaveProperty('text');
+    acceptLastSpeech(transport);
     transport.handler?.({ type: 'local.output_speech.started' });
     transport.handler?.({ type: 'local.output_speech.stopped' });
     await speaking;

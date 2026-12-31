@@ -124,6 +124,9 @@ class FlowVoiceSession implements VoiceAssistantSessionRepository {
   close = async (): Promise<void> => {
     this.events.push('voice-close');
   };
+  beginExclusiveSpeech = (): void => undefined;
+  endExclusiveSpeech = (): void => undefined;
+  appendInstructions = (): void => undefined;
   emitParticipantUtterance = (utterance: string): void => {
     this.utteranceListener?.({ utterance, reply: 'unclear' });
   };

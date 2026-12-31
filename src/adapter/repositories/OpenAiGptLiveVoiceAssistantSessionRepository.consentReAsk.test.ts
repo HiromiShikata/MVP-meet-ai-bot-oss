@@ -11,6 +11,7 @@ const APOLOGY = 'すみません、もう一度お伺いしてもよろしいで
 class FakeTransport implements GptLiveAudioTransport {
   handler: ((event: Record<string, unknown>) => void) | null = null;
   instructions: string[] = [];
+  events: Record<string, unknown>[] = [];
   setOutputMuted = (): void => undefined;
   billedSeconds = (): number => 0;
   createSdpOffer = async (): Promise<string> => 'offer-sdp';
@@ -18,6 +19,7 @@ class FakeTransport implements GptLiveAudioTransport {
     this.handler?.({ type: 'session.started' });
   };
   sendEvent = (event: Record<string, unknown>): void => {
+    this.events.push(event);
     if (typeof event.content === 'string')
       this.instructions.push(event.content);
     if (event.type === 'session.close')
@@ -95,10 +97,18 @@ const startConsent = async () => {
 };
 
 const botSpeaks = async (transport: FakeTransport): Promise<void> => {
+  const event = [...transport.events]
+    .reverse()
+    .find((candidate) => candidate.type === 'session.instructions.append');
+  if (event === undefined) throw new Error('speech append was not sent');
+  transport.handler?.({
+    type: 'session.instructions.appended',
+    client_event_id: event.event_id,
+  });
   transport.emit('local.output_speech.started');
   await jest.advanceTimersByTimeAsync(100);
   transport.emit('local.output_speech.stopped');
-  await jest.advanceTimersByTimeAsync(10);
+  await jest.advanceTimersByTimeAsync(1500);
 };
 
 const answerUnclearly = async (transport: FakeTransport): Promise<void> => {

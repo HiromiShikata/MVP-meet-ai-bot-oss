@@ -68,6 +68,7 @@ class FakeSession implements VoiceAssistantSessionRepository {
   endExclusiveSpeech = (): void => {
     this.exclusiveEvents.push('end');
   };
+  appendInstructions = (): void => undefined;
 }
 
 type CaptionFixture = { speaker: string | null; text: string };
