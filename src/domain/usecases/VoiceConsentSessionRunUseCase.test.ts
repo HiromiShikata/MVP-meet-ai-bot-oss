@@ -2272,7 +2272,8 @@ describe('VoiceConsentSessionRunUseCase stop request after the voice session clo
     const onStopRequested = jest.fn();
     const useCase = run(session, [], {
       costLimitUsd: input.costLimitUsd,
-      sleep: input.sleep,
+      sleep: input.sleep ?? (() => new Promise<void>(() => undefined)),
+      isStopped: () => false,
       onStopRequested,
       conversationRecorder: {
         noteCaption: () => undefined,
