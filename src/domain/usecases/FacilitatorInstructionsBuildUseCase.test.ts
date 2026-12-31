@@ -290,3 +290,27 @@ describe('quiet voice instruction', () => {
     );
   });
 });
+
+describe('buildFacilitatorInstructions agenda hand-off rule', () => {
+  it('tells GPT-Live not to speak on a request to move to the next agenda item', () => {
+    const instructions = buildFacilitatorInstructions({
+      facilitatorName: 'Facilitator',
+      companyName: 'テスト株式会社',
+      meetingStartAtMs: 0,
+      meetingEndAtMs: 60 * 60000,
+      greetingText: 'greeting',
+      closingText: 'closing',
+      agenda: [
+        { title: '議題一', handOffText: '議題一です。' },
+        { title: '議題二', handOffText: '議題二です。' },
+      ],
+      timeAnnouncementMinutesBeforeEnd: [10],
+      botSpeakerName: 'Facilitator',
+      internalSpeakerNames: ['Example Host'],
+      externalSpeakerNames: ['Guest Taro'],
+    });
+    expect(instructions).toContain(
+      '「次の議題に進みましょう」のように議題を進める依頼を受けたときは、名前で呼ばれたときも声を出さず、指示された案内だけを読んでください。「次の議題は何ですか」という質問には、これまでどおり答えてください。',
+    );
+  });
+});

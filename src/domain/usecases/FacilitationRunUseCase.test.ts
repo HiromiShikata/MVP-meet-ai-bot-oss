@@ -385,3 +385,107 @@ describe('FacilitationRunUseCase consent hold', () => {
     expect(spoken).toEqual(['closing']);
   });
 });
+
+describe('FacilitationRunUseCase when GPT-Live names the next agenda item itself', () => {
+  const requestedConfig: FacilitatorConfig = {
+    ...config,
+    agenda: [
+      { title: '新サービスのお見積もり', handOffText: '次は新サービスのお見積もりです。' },
+      { title: '来月の定例日程', handOffText: '次の議題は、来月の定例日程です。' },
+    ],
+  };
+  const REQUEST_STARTED_MS = 77410;
+  const REQUEST_ENDED_MS = 79550;
+  const REQUEST_UTTERANCE = '次の議題に進みましょう';
+
+  const buildRequested = () => {
+    const spoken: string[] = [];
+    const advancedTo: number[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: requestedConfig,
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+      onAgendaAdvanced: (index) => {
+        advancedTo.push(index);
+      },
+    });
+    return { useCase, spoken, advancedTo };
+  };
+
+  it('drops the queued hand-off when GPT-Live named the item after the request started but before the request was recognised', async () => {
+    const { useCase, spoken, advancedTo } = buildRequested();
+    useCase.onSpeechStarted(REQUEST_STARTED_MS);
+    useCase.onSpeechEnded(REQUEST_ENDED_MS);
+    useCase.onSelfSpokenText({
+      speechId: 'gpt-1',
+      startedAtMs: 79980,
+      text: 'はい、次は来月の定例日程です。',
+    });
+    useCase.onUtterance(REQUEST_UTTERANCE);
+    await useCase.tick(90000);
+    expect(spoken).toEqual([]);
+    expect(advancedTo).toEqual([1]);
+  });
+
+  it('drops the queued hand-off when GPT-Live names the item after the hand-off is queued', async () => {
+    const { useCase, spoken, advancedTo } = buildRequested();
+    useCase.onSpeechStarted(REQUEST_STARTED_MS);
+    useCase.onSpeechEnded(REQUEST_ENDED_MS);
+    useCase.onUtterance(REQUEST_UTTERANCE);
+    useCase.onSelfSpokenText({
+      speechId: 'gpt-2',
+      startedAtMs: 80170,
+      text: '来月の定例日程です',
+    });
+    useCase.onSelfSpokenText({
+      speechId: 'gpt-2',
+      startedAtMs: 80170,
+      text: 'はい、次は来月の定例日程です。',
+    });
+    await useCase.tick(90000);
+    expect(spoken).toEqual([]);
+    expect(advancedTo).toEqual([1]);
+  });
+
+  it('keeps an agenda list that GPT-Live spoke before the request, and speaks the hand-off', async () => {
+    const { useCase, spoken, advancedTo } = buildRequested();
+    useCase.onSelfSpokenText({
+      speechId: 'gpt-0',
+      startedAtMs: 60000,
+      text: '今日の議題は、新サービスのお見積もり、来月の定例日程です。',
+    });
+    useCase.onSpeechStarted(REQUEST_STARTED_MS);
+    useCase.onSpeechEnded(REQUEST_ENDED_MS);
+    useCase.onUtterance(REQUEST_UTTERANCE);
+    await useCase.tick(90000);
+    expect(spoken).toEqual(['次の議題は、来月の定例日程です。']);
+    expect(advancedTo).toEqual([1]);
+  });
+
+  it('keeps the hand-off when a self-spoken sentence after the request names no agenda item', async () => {
+    const { useCase, spoken, advancedTo } = buildRequested();
+    useCase.onSpeechStarted(REQUEST_STARTED_MS);
+    useCase.onSpeechEnded(REQUEST_ENDED_MS);
+    useCase.onSelfSpokenText({
+      speechId: 'gpt-3',
+      startedAtMs: 79980,
+      text: 'はい、少々お待ちください。',
+    });
+    useCase.onUtterance(REQUEST_UTTERANCE);
+    await useCase.tick(90000);
+    expect(spoken).toEqual(['次の議題は、来月の定例日程です。']);
+    expect(advancedTo).toEqual([1]);
+  });
+
+  it('speaks the hand-off as usual when GPT-Live stays silent', async () => {
+    const { useCase, spoken, advancedTo } = buildRequested();
+    useCase.onSpeechStarted(REQUEST_STARTED_MS);
+    useCase.onSpeechEnded(REQUEST_ENDED_MS);
+    useCase.onUtterance(REQUEST_UTTERANCE);
+    await useCase.tick(90000);
+    expect(spoken).toEqual(['次の議題は、来月の定例日程です。']);
+    expect(advancedTo).toEqual([1]);
+  });
+});
