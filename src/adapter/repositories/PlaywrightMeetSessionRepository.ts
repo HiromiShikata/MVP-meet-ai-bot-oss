@@ -193,7 +193,6 @@ export class PlaywrightMeetSessionRepository
       origin: 'https://meet.google.com',
     });
     this.page = await this.context.newPage();
-    await this.installAudioRouting(this.page);
     await this.installBotCamera(this.page);
   };
   applyRecordingLayout = async (): Promise<void> => {
