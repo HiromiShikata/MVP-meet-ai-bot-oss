@@ -45,8 +45,6 @@ const facilitator: FacilitatorConfig = {
   botSpeakerName: 'Facilitator',
   internalSpeakerNames: [],
   externalSpeakerNames: ['Guest'],
-  externalGuestCount: 1,
-  internalGuestNames: [],
 };
 
 class FlowMeetSession implements MeetSessionRepository {

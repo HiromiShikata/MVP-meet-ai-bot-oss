@@ -70,8 +70,6 @@ const startConsent = async () => {
       botSpeakerName: 'Facilitator',
       internalSpeakerNames: ['Example Host'],
       externalSpeakerNames: ['Guest Taro'],
-      externalGuestCount: 1,
-      internalGuestNames: [],
     },
     participantDirectory: {
       listOtherParticipantNames: async () => ['Guest Taro'],

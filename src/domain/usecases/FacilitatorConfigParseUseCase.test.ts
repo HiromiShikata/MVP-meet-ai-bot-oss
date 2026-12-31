@@ -183,70 +183,21 @@ describe('parseFacilitatorConfig', () => {
   });
 });
 
-describe('parseFacilitatorConfig guest fields', () => {
-  it.each<[number, string[][]]>([
-    [0, []],
-    [1, [[]]],
-    [3, [['Hanako Aoyama', 'hanako.aoyama'], [], ['青山 花子']]],
-  ])(
-    'parses externalGuestCount %s and internalGuestNames %j',
-    (externalGuestCount, internalGuestNames) => {
-      const config = parse({
-        ...validRaw,
-        externalGuestCount,
-        internalGuestNames,
-      });
-      expect(config).toHaveProperty('externalGuestCount', externalGuestCount);
-      expect(config).toHaveProperty('internalGuestNames', internalGuestNames);
-    },
-  );
-
-  it.each([
-    ['externalGuestCount', { internalGuestNames: [['Hanako Aoyama']] }],
-    ['internalGuestNames', { externalGuestCount: 1 }],
-  ])('accepts a configuration without %s', (absentKey, presentFields) => {
-    const config = parse({ ...validRaw, ...presentFields });
-    expect(config).not.toHaveProperty(absentKey);
-    expect(config.externalSpeakerNames).toEqual(['Guest Taro']);
-  });
-
-  it('adds neither guest field to a configuration that has none', () => {
-    const config = parse(validRaw);
-    expect(config).not.toHaveProperty('externalGuestCount');
-    expect(config).not.toHaveProperty('internalGuestNames');
-  });
-
-  it('does not return internalGuestNamesComplete', () => {
-    const config = parse({ ...validRaw, internalGuestNamesComplete: true });
-    expect(config).not.toHaveProperty('internalGuestNamesComplete');
-  });
-
-  it.each<[string, unknown]>([
-    ['externalGuestCount', '1'],
-    ['externalGuestCount', -1],
-    ['externalGuestCount', 1.5],
-    ['externalGuestCount', null],
-    ['externalGuestCount', Number.NaN],
-    ['internalGuestNames', 'Hanako Aoyama'],
-    ['internalGuestNames', true],
-    ['internalGuestNames', 1],
-    ['internalGuestNames', {}],
-    ['internalGuestNames', null],
-    ['internalGuestNames', ['Hanako Aoyama']],
-    ['internalGuestNames', [['Hanako Aoyama'], 'Ichiro Midori']],
-    ['internalGuestNames', [null]],
-    ['internalGuestNames', [[1]]],
-    ['internalGuestNames', [[null]]],
-    ['internalGuestNames', [['Hanako Aoyama', '']]],
-    ['internalGuestNames', [['  ']]],
-  ])('rejects %s set to %j', (key, value) => {
-    expect(() =>
-      parse({
-        ...validRaw,
+describe('parseFacilitatorConfig removed guest fields', () => {
+  it.each<[string, Record<string, unknown>]>([
+    [
+      'well-formed values',
+      {
         externalGuestCount: 1,
-        internalGuestNames: [],
-        [key]: value,
-      }),
-    ).toThrow(`Facilitator config field "${key}"`);
+        internalGuestNames: [['Hanako Aoyama']],
+      },
+    ],
+    [
+      'values of the wrong type',
+      { externalGuestCount: '1', internalGuestNames: 'Hanako Aoyama' },
+    ],
+    ['null values', { externalGuestCount: null, internalGuestNames: null }],
+  ])('drops the removed guest fields holding %s', (_values, removedFields) => {
+    expect(parse({ ...validRaw, ...removedFields })).toEqual(parse(validRaw));
   });
 });
