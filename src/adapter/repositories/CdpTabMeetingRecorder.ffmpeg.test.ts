@@ -639,7 +639,10 @@ describe('CdpTabMeetingRecorder real ffmpeg finalization', () => {
       const frame = await createVideoFrame(harness.directory);
       await harness.recorder.start(outputPath);
       emitFrames(harness.cdp, frame);
-      await harness.audioExited();
+      await Promise.all([
+        harness.audioExited(),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
       await expect(harness.recorder.stop()).rejects.toThrow();
       expect(
         harness.events.some((event) => event.includes('audio capture')),
