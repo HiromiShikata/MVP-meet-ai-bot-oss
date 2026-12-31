@@ -382,8 +382,19 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       event.client_event_id === this.speechAcceptanceEventId
     ) {
       this.speechAccepted = true;
-      this.pendingSpeechTranscript = '';
       this.outputSpeechActiveAtAcceptance = this.outputSpeechActive;
+      const expected = this.pendingSpeechText?.replace(/[\p{P}\s]/gu, '');
+      const received = this.pendingSpeechTranscript.replace(/[\p{P}\s]/gu, '');
+      const firstFour = expected?.slice(0, 4);
+      if (
+        expected !== undefined &&
+        firstFour !== undefined &&
+        firstFour !== '' &&
+        received !== '' &&
+        (expected.startsWith(received) || received.includes(firstFour))
+      ) {
+        this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
+      }
     }
     if (event.type === 'session.closed') {
       this.sessionEnded = true;
@@ -505,8 +516,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       if (this.outputSpeechFrameHeld && this.botTranscriptBuffer !== '') {
         this.releaseOutputSpeechFrame();
       }
-      if (this.exclusiveSpeech && this.speechStarted)
-        this.outputFrameSpeechId = null;
       if (this.outputFrameSpeechId !== null) {
         this.speechListener?.({
           speechId: this.outputFrameSpeechId,
@@ -534,8 +543,9 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       event.type === 'session.output_transcript.delta' &&
       typeof event.delta === 'string'
     ) {
-      if (this.speechAccepted && !this.speechStarted) {
+      if (this.pendingSpeechText !== null)
         this.pendingSpeechTranscript += event.delta;
+      if (this.speechAccepted && !this.speechStarted) {
         const firstFour = this.pendingSpeechText
           ?.replace(/[\p{P}\s]/gu, '')
           .slice(0, 4);
