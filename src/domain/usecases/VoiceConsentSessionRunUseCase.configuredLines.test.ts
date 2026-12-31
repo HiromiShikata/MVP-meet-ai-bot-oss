@@ -345,4 +345,26 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
       'configured granted transcription only',
     ]);
   });
+
+  it('accepts a genuine consent answer that is a long substring of the configured question', async () => {
+    const session = new ConfiguredLinesSession();
+    session.replies = [
+      {
+        reply: 'ok',
+        utterance: '文字起こしはよろしいです',
+        atMs: 1_001,
+      },
+    ];
+    const question = '録画と文字起こしはよろしいですか';
+
+    await expect(
+      build(session, {
+        facilitator: {
+          ...config,
+          spokenLines: { ...config.spokenLines, consentBoth: question },
+        },
+      }).requestRecordingConsent(),
+    ).resolves.toBe('granted');
+    expect(session.spoken).toEqual([question, 'configured granted both']);
+  });
 });

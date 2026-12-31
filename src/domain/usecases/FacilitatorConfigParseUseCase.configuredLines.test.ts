@@ -74,7 +74,7 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
     ]);
   });
 
-  it('parses a supported voice and usable lines while ignoring unknown fields and scenes', () => {
+  it('parses supported voice and usable lines while ignoring accepted unused scenes', () => {
     const config = parse({
       ...baseConfig,
       voice: 'cedar',
@@ -147,5 +147,16 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
     ['non-string text', [{ sceneKey: 'consentBoth', text: 3 }]],
   ])('rejects %s with an error naming lines', (...[, lines]) => {
     expect(() => parse({ ...baseConfig, lines })).toThrow('lines');
+  });
+
+  it('rejects an unsupported scene key with the key named', () => {
+    expect(() =>
+      parse({
+        ...baseConfig,
+        lines: [{ sceneKey: 'grantedboth', text: 'configured line' }],
+      }),
+    ).toThrow(
+      'Facilitator config field "lines" has an unsupported scene key: grantedboth',
+    );
   });
 });
