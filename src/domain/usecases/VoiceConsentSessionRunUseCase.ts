@@ -562,13 +562,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
 
   private watchCost = async (): Promise<void> => {
     try {
-      if (
-        this.costDecider.run({
-          billedSeconds: this.options.session.billedSeconds(),
-          limitUsd: this.options.costLimitUsd,
-        }).type !== 'close'
-      )
-        await new Promise<void>((resolve) => setImmediate(resolve));
       while (!this.mustStop()) {
         const before = this.options.now();
         await this.options.sleep(1000);
@@ -582,7 +575,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           );
       }
     } finally {
-      if (!this.options.session.isClosed()) await this.close();
+      await this.close();
     }
   };
 }
