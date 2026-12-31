@@ -451,8 +451,8 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       if (
         participant !== 'unidentified' &&
         (participant !== 'external' ||
-          captionSpeakerName === null ||
-          namesMatch(decidedSpeakerName, captionSpeakerName))
+          (captionSpeakerName !== null &&
+            namesMatch(decidedSpeakerName, captionSpeakerName)))
       ) {
         decision = {
           participant,
