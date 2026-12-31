@@ -58,8 +58,11 @@ class FakeSession implements VoiceAssistantSessionRepository {
     return reply;
   };
   billedSeconds = (): number => this.billed;
+  closed = false;
+  isClosed = (): boolean => this.closed;
   close = async (): Promise<void> => {
     this.closeCount += 1;
+    this.closed = true;
   };
 }
 
@@ -2246,5 +2249,193 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(onStopRequested).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('VoiceConsentSessionRunUseCase stop request after the voice session closed', () => {
+  const stopRequest = '録画を止めてください';
+
+  const settle = async (): Promise<void> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  const consented = async (
+    input: {
+      session?: FakeSession;
+      costLimitUsd?: number;
+      sleep?: (milliseconds: number) => Promise<void>;
+      expected?: 'granted' | 'transcription-only';
+    } = {},
+  ) => {
+    const session = input.session ?? new FakeSession();
+    const discard = jest.fn(async (): Promise<void> => undefined);
+    const onStopRequested = jest.fn();
+    const useCase = run(session, [], {
+      costLimitUsd: input.costLimitUsd,
+      sleep: input.sleep,
+      onStopRequested,
+      conversationRecorder: {
+        noteCaption: () => undefined,
+        noteSpeech: () => undefined,
+        noteRecordingStarted: () => undefined,
+        grantConsent: async () => undefined,
+        discard,
+        flush: async () => undefined,
+      },
+      captions:
+        input.expected === 'transcription-only'
+          ? [
+              { speaker: 'Guest Taro', text: '録画は嫌です' },
+              { speaker: 'Guest Taro', text: '文字起こしはお願いします' },
+            ]
+          : undefined,
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(
+      input.expected ?? 'granted',
+    );
+    const caption = async (
+      text: string,
+      speaker: string | null = 'Guest Taro',
+    ): Promise<void> => {
+      useCase.noteCaption({ timestamp: 't', speaker, text });
+      await settle();
+    };
+    const utterance = async (text: string): Promise<void> => {
+      session.listener?.({ utterance: text, reply: 'unclear' });
+      await settle();
+    };
+    const stops = (): { discards: number; stopRequests: number } => ({
+      discards: discard.mock.calls.length,
+      stopRequests: onStopRequested.mock.calls.length,
+    });
+    return { session, useCase, caption, utterance, stops };
+  };
+
+  const notStopped = { discards: 0, stopRequests: 0 };
+  const stoppedOnce = { discards: 1, stopRequests: 1 };
+
+  it.each(['granted', 'transcription-only'] as const)(
+    'stops and deletes the records on a caption after the cost limit closed the session with consent %s',
+    async (expected) => {
+      const session = new FakeSession();
+      if (expected === 'transcription-only')
+        session.replies = [
+          { reply: 'refused', utterance: '録画は嫌です', atMs: 1100 },
+          { reply: 'ok', utterance: '文字起こしはお願いします', atMs: 1200 },
+        ];
+      const { caption, stops } = await consented({
+        session,
+        expected,
+        costLimitUsd: 0.1,
+        sleep: async () => {
+          session.billed = 120;
+        },
+      });
+      await settle();
+      expect(session.closeCount).toBe(1);
+      expect(stops()).toEqual(notStopped);
+
+      await caption(stopRequest);
+
+      expect(stops()).toEqual(stoppedOnce);
+    },
+  );
+
+  it.each<[string, string | null]>([
+    ['an external guest', 'Guest Taro'],
+    ['an internal person', 'Example Host'],
+    ['an unknown person', 'Saburo Kaede'],
+    ['nobody named by the caption', null],
+  ])(
+    'stops on a caption from %s after the session closed by itself',
+    async (_who, speaker) => {
+      const { session, caption, stops } = await consented();
+      session.closed = true;
+
+      await caption(stopRequest, speaker);
+
+      expect(stops()).toEqual(stoppedOnce);
+      expect(session.closeCount).toBe(0);
+    },
+  );
+
+  it.each<[string, string, string]>([
+    ['a negated request', '録画を止めないでください', 'Guest Taro'],
+    ['a question', '録画を止めてもいいですか', 'Guest Taro'],
+    ['a refusal word in ordinary speech', 'それはできません', 'Guest Taro'],
+    ['the caption of the bot', stopRequest, 'Facilitator'],
+    ['the caption of the bot in capitals', stopRequest, 'FACILITATOR'],
+  ])(
+    'does not stop on %s after the session closed',
+    async (_situation, text, speaker) => {
+      const { session, caption, stops } = await consented();
+      session.closed = true;
+
+      await caption(text, speaker);
+      expect(stops()).toEqual(notStopped);
+
+      await caption(stopRequest);
+      expect(stops()).toEqual(stoppedOnce);
+    },
+  );
+
+  it('does not stop on a caption alone while the session is open', async () => {
+    const { session, caption, stops } = await consented();
+
+    await caption(stopRequest);
+    expect(stops()).toEqual(notStopped);
+
+    session.closed = true;
+    await caption(stopRequest);
+    expect(stops()).toEqual(stoppedOnce);
+  });
+
+  it('stops only once for repeated captions of one request', async () => {
+    const { session, caption, utterance, stops } = await consented();
+    session.closed = true;
+
+    await caption('録画を止めて');
+    await caption(stopRequest);
+    await caption(stopRequest);
+    expect(stops()).toEqual(stoppedOnce);
+    await utterance(stopRequest);
+
+    expect(stops()).toEqual(stoppedOnce);
+  });
+
+  it('stops only once when a voice request is followed by its caption after the session closed', async () => {
+    const { session, caption, utterance, stops } = await consented();
+
+    await caption(stopRequest);
+    await utterance(stopRequest);
+    session.closed = true;
+    await caption(stopRequest);
+
+    expect(stops()).toEqual(stoppedOnce);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['fails', async () => Promise.reject(new Error('speech failed'))],
+    ['never finishes', () => new Promise<void>(() => undefined)],
+  ])(
+    'stops on a caption after the session closed when the spoken reply %s',
+    async (_outcome, reply) => {
+      const { session, caption, stops } = await consented();
+      session.closed = true;
+      session.speak = reply;
+
+      await caption(stopRequest);
+
+      expect(stops()).toEqual(stoppedOnce);
+    },
+  );
+
+  it('stops on a voice request when the spoken reply fails', async () => {
+    const { session, utterance, stops } = await consented();
+    session.speak = async () => Promise.reject(new Error('speech failed'));
+
+    await utterance(stopRequest);
+
+    expect(stops()).toEqual(stoppedOnce);
   });
 });
