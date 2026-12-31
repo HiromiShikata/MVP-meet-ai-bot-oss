@@ -160,6 +160,8 @@ const internalFacilitator: FacilitatorConfig = {
   botSpeakerName: 'Facilitator',
   internalSpeakerNames: ['Example Host'],
   externalSpeakerNames: ['Guest Taro'],
+  externalGuestCount: 1,
+  internalGuestNamesComplete: false,
 };
 
 describe('VoiceConsentSessionRunUseCase', () => {
@@ -600,6 +602,8 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
         botSpeakerName: 'Facilitator',
         internalSpeakerNames: [],
         externalSpeakerNames: ['Guest Taro'],
+        externalGuestCount: 1,
+        internalGuestNamesComplete: false,
       },
     });
     useCase.noteCaption(guestAnswerCaption);
@@ -1109,6 +1113,8 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     botSpeakerName: 'Facilitator',
     internalSpeakerNames: ['Example Host'],
     externalSpeakerNames: ['Guest Taro'],
+    externalGuestCount: 1,
+    internalGuestNamesComplete: false,
   };
 
   it('speaks the greeting before the consent question', async () => {
@@ -1682,7 +1688,12 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         botSpeakerName: meeting.bot ?? 'Facilitator',
         internalSpeakerNames: meeting.internal ?? ['Hanako Aoyama'],
         externalSpeakerNames: meeting.external ?? [],
-        ...meeting.guests,
+        externalGuestCount: undefined,
+        internalGuestNamesComplete: undefined,
+        ...(meeting.guests ?? {
+          externalGuestCount: 1,
+          internalGuestNamesComplete: false,
+        }),
       },
       captions:
         meeting.caption === undefined
@@ -1875,6 +1886,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     [
       'both guest fields are absent',
       {
+        guests: {},
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         caption: 'Jiro Sakurai',
       },
@@ -1959,58 +1971,164 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     await expect(answerYes(meeting)).resolves.toEqual(recordedAsExternal);
   });
 
-  it('records when the caption naming the outsider arrives during the caption wait', async () => {
-    let nowMs = 1000;
-    const session = new FakeSession();
-    session.waitForConsentReply = async () => {
-      nowMs = 1200;
-      return { reply: 'ok', utterance: 'はい', atMs: 1200 };
-    };
-    const records: { participant: string | null }[] = [];
-    const useCase: VoiceConsentSessionRunUseCase = run(
-      session,
-      records as unknown[],
-      {
-        facilitator: {
-          ...internalFacilitator,
-          greetingText: '',
-          internalSpeakerNames: ['Hanako Aoyama'],
-          externalSpeakerNames: [],
-          ...completeGuests(1),
-        },
-        captions: [],
-        participantDirectory: {
-          listOtherParticipantNames: async () => [
-            'Hanako Aoyama',
-            'Jiro Sakurai',
-          ],
-          listActiveSpeakerNames: async () => [],
-        },
-        costLimitUsd: 0.1,
-        now: () => nowMs,
-        sleep: async (milliseconds) => {
-          nowMs += milliseconds;
-          useCase.noteCaption({
-            timestamp: 't',
-            speaker: 'Jiro Sakurai',
-            text: 'はい',
-          });
-        },
-      },
-    );
-    session.speak = async (text) => {
-      session.spoken.push(text);
-      if (text === 'ありがとうございます。では開始させていただきます。')
-        session.billed = 120;
-    };
+  const incompleteGuestFields: [string, GuestFields][] = [
+    ['neither guest field', {}],
+    ['only externalGuestCount', { externalGuestCount: 1 }],
+    [
+      'only internalGuestNamesComplete true',
+      { internalGuestNamesComplete: true },
+    ],
+    [
+      'only internalGuestNamesComplete false',
+      { internalGuestNamesComplete: false },
+    ],
+  ];
 
-    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
-    expect(records).toContainEqual(
-      expect.objectContaining({
-        participant: 'external',
-        speakerName: 'Jiro Sakurai',
+  it.each(incompleteGuestFields)(
+    'judges no answer external when the config supplies %s',
+    async (_supplied, guests) => {
+      for (const meeting of [
+        { caption: 'Jiro Sakurai' },
+        { participants: ['Jiro Sakurai'], caption: 'Jiro Sakurai' },
+        {
+          participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+          active: ['Jiro Sakurai'],
+        },
+      ]) {
+        expectNoRecording(
+          await answerYes({
+            ...meeting,
+            guests,
+            external: ['Jiro Sakurai'],
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(incompleteGuestFields)(
+    'still judges an internal name internal when the config supplies %s',
+    async (_supplied, guests) => {
+      const result = await answerYes({
+        guests,
+        caption: 'Hanako Aoyama',
+      });
+
+      expectNoRecording(result);
+      expect(result.judgements).toContain('internal');
+    },
+  );
+
+  const longNameWords = Array.from(
+    { length: 30 },
+    (_, index) => `Word${String(index + 10)}`,
+  );
+  const longName = longNameWords.join(' ');
+  const reorderedLongName = [...longNameWords].reverse().join(' ');
+
+  it.each([
+    ['in another order', reorderedLongName],
+    ['in another order without spaces', reorderedLongName.replaceAll(' ', '')],
+    [
+      'in another order in full-width capitals',
+      reorderedLongName
+        .toUpperCase()
+        .replace(/[!-~]/g, (character) =>
+          String.fromCharCode(character.charCodeAt(0) + 0xfee0),
+        ),
+    ],
+  ])('matches a 30-word display name shown %s', async (_variant, shown) => {
+    await expect(
+      answerYes({
+        external: [longName],
+        participants: ['Hanako Aoyama', shown],
+        active: [shown],
+      }),
+    ).resolves.toEqual(recordedAsExternal);
+
+    const internal = await answerYes({
+      internal: [longName],
+      guests: completeGuests(1),
+      participants: [shown, 'Jiro Sakurai'],
+      active: [shown],
+    });
+    expectNoRecording(internal);
+    expect(internal.judgements).toContain('internal');
+  });
+
+  it('does not match a 30-word display name that differs by one word', async () => {
+    const other = [...longNameWords.slice(1), 'Word99'].join(' ');
+
+    expectNoRecording(
+      await answerYes({
+        external: [longName],
+        participants: ['Hanako Aoyama', other],
+        active: [other],
       }),
     );
+  });
+
+  it.each<[string, Meeting]>([
+    ['an external guest named in the config', { external: ['Jiro Sakurai'] }],
+    ['an outsider within the guest count', { guests: completeGuests(2) }],
+  ])(
+    'records %s while a participant has a 30-word display name',
+    async (_who, meeting) => {
+      await expect(
+        answerYes({
+          ...meeting,
+          participants: ['Hanako Aoyama', longName, 'Jiro Sakurai'],
+          active: ['Jiro Sakurai'],
+        }),
+      ).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  it('accepts a refusal and a stop request from a participant with a 30-word display name', async () => {
+    const refusal = 'いいえ、録画も文字起こしも結構です';
+    const facilitator = {
+      ...internalFacilitator,
+      greetingText: '',
+      internalSpeakerNames: ['Hanako Aoyama'],
+      externalSpeakerNames: ['Jiro Sakurai'],
+    };
+    const participantDirectory = {
+      listOtherParticipantNames: async () => ['Jiro Sakurai', longName],
+      listActiveSpeakerNames: async () => [],
+    };
+    const refusing = new FakeSession();
+    refusing.replies = [{ reply: 'refused', utterance: refusal, atMs: 1200 }];
+    const recorder = { start: jest.fn(async () => undefined) };
+    await expect(
+      run(refusing, [], {
+        facilitator,
+        participantDirectory,
+        captions: [{ speaker: longName, text: refusal }],
+        recorder,
+      }).requestRecordingConsent(),
+    ).resolves.toBe('not-granted');
+    expect(recorder.start).not.toHaveBeenCalled();
+
+    const session = new FakeSession();
+    const onStopRequested = jest.fn();
+    const useCase = run(session, [], {
+      facilitator,
+      participantDirectory,
+      captions: [{ speaker: 'Jiro Sakurai', text: 'はい' }],
+      onStopRequested,
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    useCase.noteCaption({
+      timestamp: 't',
+      speaker: longName,
+      text: '録画を止めてください',
+    });
+    session.listener?.({
+      utterance: '録画を止めてください',
+      reply: 'unclear',
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(onStopRequested).toHaveBeenCalledTimes(1);
   });
 
   it.each([
