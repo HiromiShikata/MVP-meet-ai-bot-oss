@@ -39,7 +39,6 @@ import {
   decideParticipantSpeakerName,
   decideAnswerParticipant,
   normalizeForMatch,
-  namesMatch,
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
 
@@ -448,12 +447,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
       });
-      if (
-        participant !== 'unidentified' &&
-        (participant !== 'external' ||
-          (captionSpeakerName !== null &&
-            namesMatch(decidedSpeakerName, captionSpeakerName)))
-      ) {
+      if (captionSpeakerName === null && participant === 'internal') {
         decision = {
           participant,
           speakerName: decidedSpeakerName,
