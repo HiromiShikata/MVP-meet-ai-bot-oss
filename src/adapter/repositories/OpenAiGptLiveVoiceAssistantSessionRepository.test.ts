@@ -535,7 +535,13 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       expect(transport.mutedStates).toEqual([true, false]);
-      expect(speeches).toEqual([]);
+      expect(speeches.filter((speech) => speech.instructed !== true)).toEqual([
+        expect.objectContaining({
+          speakerRole: 'bot',
+          text: '',
+          completed: false,
+        }),
+      ]);
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
@@ -596,7 +602,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
-      expect(speeches).toEqual([
+      expect(speeches.filter((speech) => speech.instructed !== true)).toEqual([
         expect.objectContaining({
           speakerRole: 'bot',
           text: '',
@@ -1313,9 +1319,17 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.stopped' });
 
       expect(transport.mutedStates).toEqual([true]);
-      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(
-        [],
-      );
+      expect(
+        speeches.filter(
+          (speech) =>
+            speech.speakerRole === 'bot' && speech.instructed !== true,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          text: '承知いたします。',
+          completed: false,
+        }),
+      ]);
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
     } finally {
