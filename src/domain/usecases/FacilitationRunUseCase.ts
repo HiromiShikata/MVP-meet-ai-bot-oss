@@ -44,7 +44,6 @@ export class FacilitationRunUseCase {
   private agendaIndex = 1;
   private lastSpeechActivityAtMs = Number.NEGATIVE_INFINITY;
   private participantSpeechActive = false;
-  private voiceEndObserved = false;
   private lastParticipantWordsAtMs = Number.NEGATIVE_INFINITY;
   private answerOwedSinceMs: number | null = null;
   private answerOwedAwaitsVoiceEnd = false;
@@ -71,18 +70,15 @@ export class FacilitationRunUseCase {
 
   onSpeechActivity = (atMs: number): void => {
     this.lastSpeechActivityAtMs = Math.max(this.lastSpeechActivityAtMs, atMs);
-    this.voiceEndObserved = false;
   };
 
   onSpeechStarted = (): void => {
     this.participantSpeechActive = true;
-    this.voiceEndObserved = false;
   };
 
   onSpeechEnded = (atMs: number): void => {
     this.participantSpeechActive = false;
     this.lastSpeechActivityAtMs = Math.max(this.lastSpeechActivityAtMs, atMs);
-    this.voiceEndObserved = true;
     if (
       this.answerOwedAwaitsVoiceEnd &&
       this.answerOwedSinceMs !== null &&
@@ -110,7 +106,7 @@ export class FacilitationRunUseCase {
 
   onUtterance = (utterance: string): void => {
     if (this.stopped || !isAgendaHandOffRequest(utterance)) return;
-    if (!this.participantSpeechActive && !this.voiceEndObserved)
+    if (!this.participantSpeechActive)
       this.lastSpeechActivityAtMs = Number.NEGATIVE_INFINITY;
     const item = this.options.config.agenda[this.agendaIndex];
     if (item === undefined) {
