@@ -158,12 +158,17 @@ describe('instructed speech transcript', () => {
       instructed,
     );
     await speaking;
-    expect(
-      speeches
-        .filter((speech) => speech.speakerRole === 'bot')
-        .map((speech) => speech.text)
-        .filter((text) => text !== ''),
-    ).toEqual([instructed, instructed]);
+    const spoken = speeches.filter(
+      (speech) =>
+        speech.speakerRole === 'bot' &&
+        speech.text !== '' &&
+        speech.instructed !== true,
+    );
+    expect(spoken.map(({ text, completed }) => ({ text, completed }))).toEqual([
+      { text: instructed, completed: false },
+      { text: instructed, completed: true },
+    ]);
+    expect(new Set(spoken.map((speech) => speech.speechId)).size).toBe(1);
   });
 
   it('keeps an instructed sentence spoken alone when deltas arrive before unmute', async () => {
@@ -189,6 +194,72 @@ describe('instructed speech transcript', () => {
     expect(completedBotSpeeches(speeches)).toEqual([
       expect.objectContaining({ text: instructed }),
     ]);
+  });
+
+  it('keeps one utterance when the transcript pauses inside the instructed sentence', async () => {
+    const transport = new FakeTransport();
+    const repository = buildRepository(transport);
+    await repository.open({ instructions: 'listen' });
+    const speeches: Record<string, unknown>[] = [];
+    repository.listenForSpeech((speech) => speeches.push(speech));
+    repository.beginExclusiveSpeech();
+    const speaking = repository.speak('ありがとうございます。では開始します。');
+    acceptInstruction(transport);
+    transport.handler?.({ type: 'local.output_speech.started' });
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: 'ありがとうございます。',
+    });
+    await jest.advanceTimersByTimeAsync(2000);
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: 'では開始します。',
+    });
+    await jest.advanceTimersByTimeAsync(1000);
+    transport.handler?.({ type: 'local.output_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1500);
+    await speaking;
+    expect(completedBotSpeeches(speeches)).toEqual([
+      expect.objectContaining({
+        text: 'ありがとうございます。では開始します。',
+        startedAtMs: 10_000,
+      }),
+    ]);
+  });
+
+  it('carries no text from exclusive speech into the ordinary conversation', async () => {
+    const instructed = 'では文字起こしはよろしいでしょうか？';
+    const transport = new FakeTransport();
+    const repository = buildRepository(transport);
+    await repository.open({ instructions: 'listen' });
+    const speeches: Record<string, unknown>[] = [];
+    repository.listenForSpeech((speech) => speeches.push(speech));
+    repository.beginExclusiveSpeech();
+    const speaking = repository.speak(instructed);
+    acceptInstruction(transport);
+    transport.handler?.({ type: 'local.output_speech.started' });
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: instructed,
+    });
+    await jest.advanceTimersByTimeAsync(1000);
+    transport.handler?.({ type: 'local.output_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1500);
+    await speaking;
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: '録画は行いません。',
+    });
+    repository.endExclusiveSpeech();
+    transport.handler?.({ type: 'local.output_speech.started' });
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: '次の議題に進みましょう。',
+    });
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(completedBotSpeeches(speeches).map((speech) => speech.text)).toEqual(
+      [instructed, '次の議題に進みましょう。'],
+    );
   });
 
   it('reports ordinary conversation after exclusive speech unchanged', async () => {
