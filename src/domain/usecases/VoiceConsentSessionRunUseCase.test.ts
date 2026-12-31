@@ -2265,16 +2265,22 @@ describe('VoiceConsentSessionRunUseCase stop request after the voice session clo
       costLimitUsd?: number;
       sleep?: (milliseconds: number) => Promise<void>;
       expected?: 'granted' | 'transcription-only';
+      discard?: () => Promise<void>;
+      onStopRequested?: () => void | Promise<void>;
+      log?: (message: string) => void;
     } = {},
   ) => {
     const session = input.session ?? new FakeSession();
-    const discard = jest.fn(async (): Promise<void> => undefined);
-    const onStopRequested = jest.fn();
+    const discard = jest.fn(
+      input.discard ?? (async (): Promise<void> => undefined),
+    );
+    const onStopRequested = jest.fn(input.onStopRequested ?? (() => undefined));
     const useCase = run(session, [], {
       costLimitUsd: input.costLimitUsd,
       sleep: input.sleep ?? (() => new Promise<void>(() => undefined)),
       isStopped: () => false,
       onStopRequested,
+      log: input.log,
       conversationRecorder: {
         noteCaption: () => undefined,
         noteSpeech: () => undefined,
@@ -2438,5 +2444,41 @@ describe('VoiceConsentSessionRunUseCase stop request after the voice session clo
     await utterance(stopRequest);
 
     expect(stops()).toEqual(stoppedOnce);
+  });
+
+  it('continues stopping when discarding records fails', async () => {
+    const logs: string[] = [];
+    const onStopRequested = jest.fn();
+    const { utterance, stops } = await consented({
+      discard: async () => Promise.reject(new Error('discard failed')),
+      onStopRequested,
+      log: (message) => logs.push(message),
+    });
+
+    await utterance(stopRequest);
+
+    expect(stops()).toEqual(stoppedOnce);
+    expect(onStopRequested).toHaveBeenCalledTimes(1);
+    expect(logs).toContain(
+      'Stop recording discard failed: Error: discard failed',
+    );
+  });
+
+  it('continues stopping and logs when the stop callback fails', async () => {
+    const logs: string[] = [];
+    const discard = jest.fn(async (): Promise<void> => undefined);
+    const { utterance, stops } = await consented({
+      discard,
+      onStopRequested: async () => Promise.reject(new Error('callback failed')),
+      log: (message) => logs.push(message),
+    });
+
+    await utterance(stopRequest);
+
+    expect(stops()).toEqual(stoppedOnce);
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(logs).toContain(
+      'Stop recording callback failed: Error: callback failed',
+    );
   });
 });
