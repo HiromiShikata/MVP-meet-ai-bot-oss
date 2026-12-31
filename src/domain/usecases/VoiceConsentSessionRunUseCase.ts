@@ -119,6 +119,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             ),
         })
       : null;
+    this.facilitation?.holdUntilConsentSettled();
   }
 
   requestRecordingConsent = async (): Promise<RecordingConsentScope> => {
@@ -127,6 +128,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       return await this.requestRecordingConsentInternal();
     } finally {
       this.options.session.endExclusiveSpeech();
+      this.facilitation?.onConsentSettled();
     }
   };
 

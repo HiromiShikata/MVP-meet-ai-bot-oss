@@ -41,6 +41,7 @@ export class FacilitationRunUseCase {
   private readonly announcedMinutes: number[] = [];
   private greeted = false;
   private closingQueued = false;
+  private heldUntilConsentSettled = false;
   private agendaIndex = 1;
   private lastSpeechActivityAtMs = Number.NEGATIVE_INFINITY;
   private participantSpeechActive = false;
@@ -117,19 +118,29 @@ export class FacilitationRunUseCase {
     this.queueReply(item.handOffText, this.agendaIndex);
   };
 
+  holdUntilConsentSettled = (): void => {
+    this.heldUntilConsentSettled = true;
+  };
+
+  onConsentSettled = (): void => {
+    this.heldUntilConsentSettled = false;
+  };
+
   tick = async (nowMs: number): Promise<void> => {
     if (this.stopped) return;
-    for (const minutes of decideTimeAnnouncements({
-      config: this.options.config,
-      nowMs,
-      alreadyAnnouncedMinutes: this.announcedMinutes,
-    })) {
-      this.announcedMinutes.push(minutes);
-      this.queueAnnouncement(timeAnnouncementText(minutes));
-    }
-    if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
-      this.closingQueued = true;
-      this.queueAnnouncement(this.options.config.closingText);
+    if (!this.heldUntilConsentSettled) {
+      for (const minutes of decideTimeAnnouncements({
+        config: this.options.config,
+        nowMs,
+        alreadyAnnouncedMinutes: this.announcedMinutes,
+      })) {
+        this.announcedMinutes.push(minutes);
+        this.queueAnnouncement(timeAnnouncementText(minutes));
+      }
+      if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
+        this.closingQueued = true;
+        this.queueAnnouncement(this.options.config.closingText);
+      }
     }
     await this.flush(nowMs);
   };
