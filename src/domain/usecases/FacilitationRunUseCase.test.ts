@@ -155,6 +155,35 @@ describe('FacilitationRunUseCase', () => {
     },
   );
 
+  it.each([
+    ['次の議題は何ですか', false],
+    ['次の議題はなんですか', false],
+    ['次の議題を教えてください', false],
+    ['次の話題をおしえて', false],
+    ['次の議題はどれですか', false],
+    ['次の項目はどんな内容ですか', false],
+    ['次の議題って何でしたっけ', false],
+    ['次の議題はなんでしょうか', false],
+    ['次の議題は？', false],
+    ['次の議題に進みましょう', true],
+    ['次に進んでください', true],
+    ['次へお願いします', true],
+    ['次の項目に移りましょう', true],
+    ['次の議題をお願いします', true],
+    ['次の議題に進みましょう。資料を教えてください', true],
+    ['次の議題に進んで、何かあれば言ってください', true],
+  ])(
+    'advances only for a next-item move request: %s',
+    async (utterance, shouldAdvance) => {
+      const { useCase, spoken } = build();
+
+      useCase.onUtterance(utterance);
+      await useCase.tick(FACILITATION_QUIET_MS);
+
+      expect(spoken).toEqual(shouldAdvance ? ['handoff-b'] : []);
+    },
+  );
+
   it('reports the current agenda index after a hand-off finishes', async () => {
     const advanced: number[] = [];
     const useCase = new FacilitationRunUseCase({
