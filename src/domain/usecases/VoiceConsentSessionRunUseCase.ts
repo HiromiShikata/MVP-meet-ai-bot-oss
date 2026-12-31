@@ -436,8 +436,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     const participantContext = {
       otherParticipantNames: participantNames,
       externalGuestCount: this.options.facilitator?.externalGuestCount,
-      internalGuestNamesComplete:
-        this.options.facilitator?.internalGuestNamesComplete,
+      internalGuestNames: this.options.facilitator?.internalGuestNames,
     };
     let decision = this.participantDecider.run({
       utterance: reply.utterance,

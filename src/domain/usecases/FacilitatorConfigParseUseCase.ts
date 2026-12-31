@@ -136,15 +136,31 @@ const parseOptionalNonNegativeInteger = (
   return record[key];
 };
 
-const parseOptionalBoolean = (
+const parseOptionalInternalGuestNames = (
   record: Record<string, unknown>,
-  key: string,
-): boolean | null => {
-  if (record[key] === undefined) return null;
-  if (typeof record[key] !== 'boolean') {
-    throw new Error(`Facilitator config field "${key}" must be a boolean`);
+): string[][] | null => {
+  const value = record.internalGuestNames;
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) {
+    throw new Error(
+      'Facilitator config field "internalGuestNames" must be an array',
+    );
   }
-  return record[key];
+  return value.map((guestNames, guestIndex) => {
+    if (!Array.isArray(guestNames)) {
+      throw new Error(
+        `Facilitator config field "internalGuestNames" guest ${guestIndex} must be an array`,
+      );
+    }
+    return guestNames.map((name, nameIndex) => {
+      if (typeof name !== 'string' || name.trim() === '') {
+        throw new Error(
+          `Facilitator config field "internalGuestNames" guest ${guestIndex} name ${nameIndex} must be a non-empty string`,
+        );
+      }
+      return name;
+    });
+  });
 };
 
 export const parseFacilitatorConfig = (
@@ -186,10 +202,7 @@ export const parseFacilitatorConfig = (
     record,
     'externalGuestCount',
   );
-  const internalGuestNamesComplete = parseOptionalBoolean(
-    record,
-    'internalGuestNamesComplete',
-  );
+  const internalGuestNames = parseOptionalInternalGuestNames(record);
   return {
     facilitatorName: requireNonEmptyString(record, 'facilitatorName'),
     companyName: requireNonEmptyString(record, 'companyName'),
@@ -214,9 +227,7 @@ export const parseFacilitatorConfig = (
       'externalSpeakerNames',
     ),
     ...(externalGuestCount === null ? {} : { externalGuestCount }),
-    ...(internalGuestNamesComplete === null
-      ? {}
-      : { internalGuestNamesComplete }),
+    ...(internalGuestNames === null ? {} : { internalGuestNames }),
     ...(botImagePath === undefined
       ? {}
       : { botImagePath: botImagePath as string }),

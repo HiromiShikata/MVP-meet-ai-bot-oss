@@ -72,6 +72,55 @@ export const namesMatch = (left: string, right: string): boolean => {
   );
 };
 
+const internalGuestNamesMatchDifferentParticipants = (
+  internalGuestNames: string[][],
+  participantNames: string[],
+): boolean => {
+  if (internalGuestNames.length === 0) return false;
+  const availableParticipants = participantNames;
+  const participantForGuest = new Array<number>(
+    availableParticipants.length,
+  ).fill(-1);
+
+  const assignGuest = (guestIndex: number, visited: boolean[]): boolean => {
+    for (
+      let participantIndex = 0;
+      participantIndex < availableParticipants.length;
+      participantIndex += 1
+    ) {
+      if (
+        visited[participantIndex] ||
+        !internalGuestNames[guestIndex].some((guestName) =>
+          namesMatch(guestName, availableParticipants[participantIndex]),
+        )
+      )
+        continue;
+      visited[participantIndex] = true;
+      const assignedGuest = participantForGuest[participantIndex];
+      if (assignedGuest === -1 || assignGuest(assignedGuest, visited)) {
+        participantForGuest[participantIndex] = guestIndex;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (
+    let guestIndex = 0;
+    guestIndex < internalGuestNames.length;
+    guestIndex += 1
+  ) {
+    if (
+      !assignGuest(
+        guestIndex,
+        new Array(availableParticipants.length).fill(false),
+      )
+    )
+      return false;
+  }
+  return true;
+};
+
 const CAPTION_TWIN_WINDOW_MS = 2000;
 
 const hasSpeakerName = (speaker: string | null): speaker is string =>
@@ -119,14 +168,18 @@ export const decideAnswerParticipant = (input: {
   externalSpeakerNames: string[];
   otherParticipantNames?: string[];
   externalGuestCount?: number;
-  internalGuestNamesComplete?: boolean;
+  internalGuestNames?: string[][];
 }): VoiceAnswerParticipant => {
   if (input.speakerName === null || normalizeForMatch(input.speakerName) === '')
     return 'unidentified';
   const canJudgeExternal =
     input.externalGuestCount !== undefined &&
-    input.internalGuestNamesComplete !== undefined;
-  const isInternal = input.internalSpeakerNames.some((name) =>
+    input.internalGuestNames !== undefined;
+  const internalNames = [
+    ...input.internalSpeakerNames,
+    ...(input.internalGuestNames?.flat() ?? []),
+  ];
+  const isInternal = internalNames.some((name) =>
     namesMatch(name, input.speakerName as string),
   );
   const isExternal =
@@ -138,23 +191,19 @@ export const decideAnswerParticipant = (input: {
   if (isInternal && !isExternal) return 'internal';
   if (
     !isInternal &&
-    input.internalGuestNamesComplete === true &&
+    input.internalGuestNames !== undefined &&
     input.externalGuestCount !== undefined &&
     input.otherParticipantNames !== undefined
   ) {
-    const hasInternalParticipant = input.otherParticipantNames.some((name) =>
-      input.internalSpeakerNames.some((internalName) =>
-        namesMatch(name, internalName),
-      ),
-    );
     const externalParticipantCount = input.otherParticipantNames.filter(
       (name) =>
-        !input.internalSpeakerNames.some((internalName) =>
-          namesMatch(name, internalName),
-        ),
+        !internalNames.some((internalName) => namesMatch(name, internalName)),
     ).length;
     if (
-      hasInternalParticipant &&
+      internalGuestNamesMatchDifferentParticipants(
+        input.internalGuestNames,
+        input.otherParticipantNames,
+      ) &&
       externalParticipantCount >= 1 &&
       externalParticipantCount <= input.externalGuestCount
     )
@@ -173,7 +222,7 @@ export class VoiceAnswerParticipantDecideUseCase {
     externalSpeakerNames: string[];
     otherParticipantNames?: string[];
     externalGuestCount?: number;
-    internalGuestNamesComplete?: boolean;
+    internalGuestNames?: string[][];
   }): VoiceAnswerParticipantDecision => {
     const unidentified: VoiceAnswerParticipantDecision = {
       participant: 'unidentified',
@@ -223,7 +272,7 @@ export class VoiceAnswerParticipantDecideUseCase {
       externalSpeakerNames: input.externalSpeakerNames,
       otherParticipantNames: input.otherParticipantNames,
       externalGuestCount: input.externalGuestCount,
-      internalGuestNamesComplete: input.internalGuestNamesComplete,
+      internalGuestNames: input.internalGuestNames,
     });
     if (participant === 'unidentified') return unidentified;
     return {
