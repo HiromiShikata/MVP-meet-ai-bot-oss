@@ -7,27 +7,12 @@ export const FACILITATION_TICK_MS = 200;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 
-const AGENDA_HANDOFF_REQUEST_PATTERN = /次の議題|次に進|次へ|次の話題|次の項目/;
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
-const AGENDA_ITEM_PATTERN = /次の(?:議題|話題|項目)/u;
 const AGENDA_MOVE_PATTERN =
-  /次の(?:議題|話題|項目)(?:に|へ)(?:進|移)|次に進|次へ|次の(?:議題|話題|項目)(?:を|、)\s*お願い/u;
-const AGENDA_QUESTION_PATTERN =
-  /何|なに|なん|どれ|どんな|どなた|いつ|教えて|おしえて|聞かせて|ですか|でしたか|でしたっけ|でしょう|[？?]/u;
+  /次へ(?:[、。！？!?]|$|お願い|進|移)|次に(?:進|移)|次の(?:議題|話題|項目)(?:(?:に|へ)(?:進|移|入|行|し)|(?:へ)(?:[、。！？!?]|$)|(?:、|を)\s*お願い|(?:、)?\s*(?:いき|行き)ましょう)/u;
 
-export const isAgendaHandOffRequest = (utterance: string): boolean => {
-  if (!AGENDA_HANDOFF_REQUEST_PATTERN.test(utterance)) return false;
-
-  let hasAgendaItem = false;
-  const sentences = utterance.match(/[^。！？!?]+[。！？!?]?/gu) ?? [];
-  for (const sentence of sentences) {
-    if (AGENDA_MOVE_PATTERN.test(sentence)) return true;
-    if (!AGENDA_ITEM_PATTERN.test(sentence)) continue;
-    hasAgendaItem = true;
-    if (AGENDA_QUESTION_PATTERN.test(sentence)) return false;
-  }
-  return hasAgendaItem;
-};
+export const isAgendaHandOffRequest = (utterance: string): boolean =>
+  AGENDA_MOVE_PATTERN.test(utterance);
 
 export const timeAnnouncementText = (minutesLeft: number): string =>
   `お時間まで残り約${minutesLeft}分です。`;
