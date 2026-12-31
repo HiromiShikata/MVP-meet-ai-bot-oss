@@ -1017,4 +1017,49 @@ describe('instructed bot speech timing', () => {
       ]),
     );
   });
+
+  it('keeps a voice start that arrives before its instructed transcript', async () => {
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: null,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => 1000,
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech({
+      speechId: 'voice-before-instruction',
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: 200,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'instruction-before-voice-text',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 300,
+      completed: false,
+      instructed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'voice-before-instruction',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 400,
+      completed: true,
+    });
+
+    await recorder.flush();
+
+    expect(repository.entries).toEqual([
+      expect.objectContaining({ text: '次の案内です。', atMs: 200 }),
+    ]);
+  });
 });

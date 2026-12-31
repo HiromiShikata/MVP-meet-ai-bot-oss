@@ -545,9 +545,163 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
-      expect(transport.mutedStates).toEqual([true, false, true]);
+      expect(transport.mutedStates).toEqual([true, false]);
       repository.endExclusiveSpeech();
-      expect(transport.mutedStates).toEqual([true, false, true, false]);
+      expect(transport.mutedStates).toEqual([true, false, false]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('unmutes on a consistent transcript prefix and re-mutes on divergence', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      void repository.speak('承知いたしました。');
+      acceptLastSpeech(transport);
+
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承',
+      });
+      expect(transport.mutedStates).toEqual([true, false]);
+
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '別の言葉',
+      });
+      expect(transport.mutedStates).toEqual([true, false, true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps model-owned words muted when local speech starts after acceptance', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      void repository.speak('承知いたしました。');
+      acceptLastSpeech(transport);
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承知しました。',
+      });
+      transport.handler?.({ type: 'local.output_speech.started' });
+
+      expect(transport.mutedStates).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not emit a voice start when transcript-only unmute releases a held frame', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const speeches: Record<string, unknown>[] = [];
+      repository.listenForSpeech((speech) => speeches.push(speech));
+      repository.beginExclusiveSpeech();
+      transport.handler?.({ type: 'local.output_speech.started' });
+      void repository.speak('承知いたしました。');
+      acceptLastSpeech(transport);
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承',
+      });
+
+      expect(
+        speeches.filter(
+          (speech) =>
+            speech.speakerRole === 'bot' &&
+            speech.instructed !== true &&
+            speech.text === '',
+        ),
+      ).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not mute immediately after exclusive speech settles', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      const speaking = repository.speak('承知いたしました。');
+      acceptLastSpeech(transport);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
+      await speaking;
+
+      expect(transport.mutedStates).toEqual([true, false]);
+      transport.handler?.({ type: 'local.input_speech.started' });
+      expect(transport.mutedStates).toEqual([true, false, true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('re-mutes settled exclusive speech when unrelated model output arrives', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      const speaking = repository.speak('承知いたしました。');
+      acceptLastSpeech(transport);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
+      await speaking;
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承知しました。',
+      });
+
+      expect(transport.mutedStates).toEqual([true, false, true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('resets the end quiet period when the accepted sentence transcript continues', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      let resolved = false;
+      void repository.speak('承知いたしました。').then(() => {
+        resolved = true;
+      });
+      acceptLastSpeech(transport);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承知いたし',
+      });
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1000);
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: 'ました。',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(resolved).toBe(false);
+      await jest.advanceTimersByTimeAsync(500);
+      expect(resolved).toBe(true);
     } finally {
       jest.useRealTimers();
     }
