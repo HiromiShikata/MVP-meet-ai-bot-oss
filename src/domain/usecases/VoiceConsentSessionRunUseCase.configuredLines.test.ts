@@ -351,11 +351,11 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     session.replies = [
       {
         reply: 'ok',
-        utterance: '文字起こしはよろしいです',
+        utterance: '録画しても大丈夫です',
         atMs: 1_001,
       },
     ];
-    const question = '録画と文字起こしはよろしいですか';
+    const question = '録画しても大丈夫ですか？文字起こしも行います';
 
     await expect(
       build(session, {
