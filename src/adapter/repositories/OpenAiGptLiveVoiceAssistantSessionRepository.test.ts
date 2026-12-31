@@ -1106,6 +1106,122 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     }
   });
 
+  it('waits for a spoken sentence and its quiet period before closing without a timeout log', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const logError = jest.fn();
+      const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
+        fetch: async () => response({ transport: { sdp: 'answer-sdp' } }),
+        readApiKey: () => 'test-key',
+        transport,
+        logError,
+      });
+      await repository.open({ instructions: 'listen' });
+      const speaking = repository.speak('それでは失礼いたします。');
+      acceptLastSpeech(transport);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      const closing = repository.close();
+
+      await jest.advanceTimersByTimeAsync(5999);
+      expect(transport.closeCount).toBe(0);
+      expect(logError).not.toHaveBeenCalledWith(
+        'Timed out waiting for spoken sentence.',
+      );
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1499);
+      expect(transport.closeCount).toBe(0);
+      await jest.advanceTimersByTimeAsync(1);
+      await speaking;
+      await closing;
+
+      expect(transport.closeCount).toBe(1);
+      expect(logError).not.toHaveBeenCalledWith(
+        'Timed out waiting for spoken sentence.',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('settles a started sentence after thirty seconds without a stop event and closes', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const speaking = repository.speak('それでは失礼いたします。');
+      acceptLastSpeech(transport);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      const closing = repository.close();
+
+      await jest.advanceTimersByTimeAsync(29999);
+      expect(transport.closeCount).toBe(0);
+      await jest.advanceTimersByTimeAsync(1);
+      await speaking;
+      await closing;
+
+      expect(transport.closeCount).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps already sounding exclusive audio muted when it stops after acceptance', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const speeches: Record<string, unknown>[] = [];
+      repository.listenForSpeech((speech) => speeches.push(speech));
+      repository.beginExclusiveSpeech();
+      transport.handler?.({ type: 'local.output_speech.started' });
+      const speaking = repository.speak('承知いたします。');
+      acceptLastSpeech(transport);
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承知いたします。',
+      });
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+
+      expect(transport.mutedStates).toEqual([true]);
+      expect(speeches.filter((speech) => speech.speakerRole === 'bot')).toEqual(
+        [],
+      );
+      await jest.advanceTimersByTimeAsync(1500);
+      await speaking;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps appended instructions after reconnecting the session', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const requests: string[] = [];
+      const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
+        fetch: async (_url, init) => {
+          requests.push(String(init?.body));
+          return response({ transport: { sdp: 'answer-sdp' } });
+        },
+        readApiKey: () => 'test-key',
+        transport,
+        logError: jest.fn(),
+      });
+      await repository.open({ instructions: 'initial instructions' });
+      repository.appendInstructions('The current agenda item changed.');
+      transport.handler?.({ type: 'session.closed' });
+      await jest.advanceTimersByTimeAsync(10);
+
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toContain('The current agenda item changed.');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('closes and logs when the sentence is never spoken', async () => {
     jest.useFakeTimers();
     try {

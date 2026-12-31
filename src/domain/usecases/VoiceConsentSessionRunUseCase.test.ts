@@ -251,6 +251,38 @@ describe('VoiceConsentSessionRunUseCase', () => {
     expect(session.exclusiveEvents).toEqual(['begin', 'end']);
   });
 
+  it('keeps exclusive speech through the final consent reply', async () => {
+    const order: string[] = [];
+    const finalReplyControl: { release: (() => void) | null } = {
+      release: null,
+    };
+    const finalReply = new Promise<void>((resolve) => {
+      finalReplyControl.release = resolve;
+    });
+    const session = new FakeSession();
+    session.speak = async (text) => {
+      order.push(`start:${text}`);
+      if (text.includes('ありがとうございます')) {
+        await finalReply;
+        order.push('finished:final-reply');
+      }
+      session.spoken.push(text);
+    };
+    const useCase = run(session);
+
+    const consent = useCase.requestRecordingConsent();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(session.exclusiveEvents).toEqual(['begin']);
+    expect(order[0]).toBe(`start:${RECORDING_CONSENT_QUESTION}`);
+    expect(session.exclusiveEvents).not.toContain('end');
+
+    finalReplyControl.release?.();
+    await expect(consent).resolves.toBe('granted');
+    expect(order).toContain('finished:final-reply');
+    expect(session.exclusiveEvents).toEqual(['begin', 'end']);
+  });
+
   it('re-asks once after an unclear answer and refuses recording after a second unclear answer', async () => {
     const session = new FakeSession();
     session.replies = [
