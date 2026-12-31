@@ -174,6 +174,12 @@ describe('FacilitationRunUseCase', () => {
     ['次の議題について教えてください', false],
     ['次の議題を聞かせてください', false],
     ['次の話題はいつも通り何でしょう', false],
+    ['次の議題の内容は何ですか', false],
+    ['次の議題の内容は何でしたっけ', false],
+    ['次の項目の担当はどなたですか', false],
+    ['次の話題の時間はいつですか', false],
+    ['次の議題の内容を教えてください', false],
+    ['次の議題は何ですか、お願いします', false],
     ['次の議題に進みましょう', true],
     ['次に進んでください', true],
     ['次へお願いします', true],
@@ -184,6 +190,8 @@ describe('FacilitationRunUseCase', () => {
     ['次の議題に移りましょう、何卒よろしくお願いします', true],
     ['次の議題、お願いします', true],
     ['次へ進んで、皆さん何かありますか', true],
+    ['次の議題に進む前に何かあれば、なければ次の議題に進みましょう', true],
+    ['次の議題へ移ってもらって何も問題ないです', true],
   ])(
     'advances only for a next-item move request: %s',
     async (utterance, shouldAdvance) => {
