@@ -119,6 +119,34 @@ const parseNameList = (
   });
 };
 
+const parseOptionalNonNegativeInteger = (
+  record: Record<string, unknown>,
+  key: string,
+): number | null => {
+  if (record[key] === undefined) return null;
+  if (
+    typeof record[key] !== 'number' ||
+    !Number.isInteger(record[key]) ||
+    record[key] < 0
+  ) {
+    throw new Error(
+      `Facilitator config field "${key}" must be a non-negative integer`,
+    );
+  }
+  return record[key];
+};
+
+const parseOptionalBoolean = (
+  record: Record<string, unknown>,
+  key: string,
+): boolean | null => {
+  if (record[key] === undefined) return null;
+  if (typeof record[key] !== 'boolean') {
+    throw new Error(`Facilitator config field "${key}" must be a boolean`);
+  }
+  return record[key];
+};
+
 export const parseFacilitatorConfig = (
   raw: unknown,
   botImageFileRepository: BotImageFileRepository,
@@ -154,6 +182,14 @@ export const parseFacilitatorConfig = (
       'Facilitator config meetingEndAt must be after meetingStartAt',
     );
   }
+  const externalGuestCount = parseOptionalNonNegativeInteger(
+    record,
+    'externalGuestCount',
+  );
+  const internalGuestNamesComplete = parseOptionalBoolean(
+    record,
+    'internalGuestNamesComplete',
+  );
   return {
     facilitatorName: requireNonEmptyString(record, 'facilitatorName'),
     companyName: requireNonEmptyString(record, 'companyName'),
@@ -177,6 +213,10 @@ export const parseFacilitatorConfig = (
       record,
       'externalSpeakerNames',
     ),
+    ...(externalGuestCount === null ? {} : { externalGuestCount }),
+    ...(internalGuestNamesComplete === null
+      ? {}
+      : { internalGuestNamesComplete }),
     ...(botImagePath === undefined
       ? {}
       : { botImagePath: botImagePath as string }),

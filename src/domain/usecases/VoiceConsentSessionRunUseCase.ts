@@ -37,6 +37,7 @@ import { MeetSessionRepository } from './adapter-interfaces/MeetSessionRepositor
 import { MeetParticipantDirectory } from './adapter-interfaces/MeetParticipantDirectory';
 import {
   decideParticipantSpeakerName,
+  decideAnswerParticipant,
   normalizeForMatch,
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
@@ -432,19 +433,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       activeSpeakerNames,
       captionSpeakerName,
     });
-    if (
-      participantNames.length > 0 &&
-      this.internalSpeakerNames().every(
-        (name) =>
-          !participantNames.some(
-            (participant) =>
-              participant.normalize('NFKC').toLowerCase() ===
-              name.normalize('NFKC').toLowerCase(),
-          ),
-      )
-    ) {
-      return { participant: 'external', speakerName: decidedSpeakerName };
-    }
     let decision = this.participantDecider.run({
       utterance: reply.utterance,
       captionRows: this.captionRows,
@@ -454,13 +442,18 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       externalSpeakerNames: this.externalSpeakerNames(),
     });
     if (decidedSpeakerName !== null) {
-      const isInternal =
-        this.internalSpeakerNames().includes(decidedSpeakerName);
-      const isExternal =
-        this.externalSpeakerNames().includes(decidedSpeakerName);
-      if (isInternal !== isExternal) {
+      const participant = decideAnswerParticipant({
+        speakerName: decidedSpeakerName,
+        internalSpeakerNames: this.internalSpeakerNames(),
+        externalSpeakerNames: this.externalSpeakerNames(),
+        otherParticipantNames: participantNames,
+        externalGuestCount: this.options.facilitator?.externalGuestCount,
+        internalGuestNamesComplete:
+          this.options.facilitator?.internalGuestNamesComplete,
+      });
+      if (participant !== 'unidentified') {
         decision = {
-          participant: isInternal ? 'internal' : 'external',
+          participant,
           speakerName: decidedSpeakerName,
         };
       }

@@ -17,6 +17,29 @@ export const normalizeForMatch = (text: string): string =>
     .replace(/[\s、。,.!！?？]/g, '')
     .toLowerCase();
 
+const nameMatchKeys = (name: string): string[] => {
+  const words = name.normalize('NFKC').toLowerCase().trim().split(/\s+/);
+  if (words.length === 1 && words[0] === '') return [];
+  const permutations = (
+    remainingWords: string[],
+    prefixWords: string[],
+  ): string[] => {
+    if (remainingWords.length === 0) return [prefixWords.join('')];
+    return remainingWords.flatMap((word, index) =>
+      permutations(
+        [...remainingWords.slice(0, index), ...remainingWords.slice(index + 1)],
+        [...prefixWords, word],
+      ),
+    );
+  };
+  return [...new Set(permutations(words, []))];
+};
+
+export const namesMatch = (left: string, right: string): boolean => {
+  const rightKeys = new Set(nameMatchKeys(right));
+  return nameMatchKeys(left).some((key) => rightKeys.has(key));
+};
+
 const CAPTION_TWIN_WINDOW_MS = 2000;
 
 const hasSpeakerName = (speaker: string | null): speaker is string =>
@@ -36,37 +59,74 @@ export const decideParticipantSpeakerName = (input: {
   for (const name of input.participantNames) {
     if (
       normalizeForMatch(name) !== '' &&
-      !participants.some(
-        (participant) =>
-          normalizeForMatch(participant) === normalizeForMatch(name),
-      )
+      !participants.some((participant) => namesMatch(participant, name))
     )
       participants.push(name);
   }
   if (participants.length === 1) return participants[0];
   if (participants.length < 2) return null;
   const activeNames = participants.filter((participant) =>
-    input.activeSpeakerNames.some(
-      (name) => normalizeForMatch(name) === normalizeForMatch(participant),
-    ),
+    input.activeSpeakerNames.some((name) => namesMatch(name, participant)),
   );
   if (activeNames.length === 1) return activeNames[0];
   if (
     input.captionSpeakerName !== null &&
-    participants.some(
-      (name) =>
-        normalizeForMatch(name) ===
-        normalizeForMatch(input.captionSpeakerName!),
-    )
+    participants.some((name) => namesMatch(name, input.captionSpeakerName!))
   )
     return (
-      participants.find(
-        (name) =>
-          normalizeForMatch(name) ===
-          normalizeForMatch(input.captionSpeakerName!),
+      participants.find((name) =>
+        namesMatch(name, input.captionSpeakerName!),
       ) ?? null
     );
   return null;
+};
+
+export const decideAnswerParticipant = (input: {
+  speakerName: string | null;
+  internalSpeakerNames: string[];
+  externalSpeakerNames: string[];
+  otherParticipantNames?: string[];
+  externalGuestCount?: number;
+  internalGuestNamesComplete?: boolean;
+}): VoiceAnswerParticipant => {
+  if (input.speakerName === null || normalizeForMatch(input.speakerName) === '')
+    return 'unidentified';
+  const isInternal = input.internalSpeakerNames.some((name) =>
+    namesMatch(name, input.speakerName as string),
+  );
+  const isExternal = input.externalSpeakerNames.some((name) =>
+    namesMatch(name, input.speakerName as string),
+  );
+  if (isExternal && !isInternal) return 'external';
+  if (isInternal && !isExternal) return 'internal';
+  if (
+    !isInternal &&
+    input.internalGuestNamesComplete === true &&
+    input.externalGuestCount !== undefined &&
+    input.otherParticipantNames !== undefined
+  ) {
+    const hasInternalParticipant = input.otherParticipantNames.some((name) =>
+      input.internalSpeakerNames.some((internalName) =>
+        namesMatch(name, internalName),
+      ),
+    );
+    const externalParticipantCount = input.otherParticipantNames.filter(
+      (name) =>
+        !input.internalSpeakerNames.some((internalName) =>
+          namesMatch(name, internalName),
+        ),
+    ).length;
+    if (
+      hasInternalParticipant &&
+      externalParticipantCount >= 1 &&
+      externalParticipantCount <= input.externalGuestCount &&
+      input.otherParticipantNames.some((name) =>
+        namesMatch(name, input.speakerName as string),
+      )
+    )
+      return 'external';
+  }
+  return 'unidentified';
 };
 
 export class VoiceAnswerParticipantDecideUseCase {
@@ -120,16 +180,14 @@ export class VoiceAnswerParticipantDecideUseCase {
       captionSpeakerName: rowsForSpeakerDecision[0]?.speaker ?? null,
     });
     if (!hasSpeakerName(speakerName)) return unidentified;
-    const key = normalizeForMatch(speakerName);
-    const isInternal = input.internalSpeakerNames.some(
-      (name) => normalizeForMatch(name) === key,
-    );
-    const isExternal = input.externalSpeakerNames.some(
-      (name) => normalizeForMatch(name) === key,
-    );
-    if (isInternal === isExternal) return unidentified;
+    const participant = decideAnswerParticipant({
+      speakerName,
+      internalSpeakerNames: input.internalSpeakerNames,
+      externalSpeakerNames: input.externalSpeakerNames,
+    });
+    if (participant === 'unidentified') return unidentified;
     return {
-      participant: isInternal ? 'internal' : 'external',
+      participant,
       speakerName,
     };
   };
