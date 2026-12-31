@@ -339,7 +339,7 @@ tail -f meet-stream.txt     # [2026-07-17T07:00:00.000Z] Alice: hello everyone
 | `--record-hard-stop-at`       | `MEET_RECORD_HARD_STOP_AT`       | none                | Stop recording at this ISO 8601 timestamp (explicit offset or `Z`)                                                                                                                                                                                                                                                                                                            |
 | `--voice-consent-mode`        | (none)                           | off                 | Join the account (it must set `voiceConsentEnabled`) with virtual PipeWire devices, without a chat notice or re-join                                                                                                                                                                                                                                                          |
 | `--voice-cost-limit-usd`      | (none)                           | none                | Positive USD limit required when voice-consent mode is enabled                                                                                                                                                                                                                                                                                                                |
-| `--facilitator-config`        | (none)                           | none                | JSON file with the facilitator name, company, meeting start and end (ISO 8601 UTC), agenda hand-offs, optional time announcements, `botSpeakerName` (the bot's Meet caption name), `internalSpeakerNames` (internal speaker names), and `externalSpeakerNames` (external participant names; may be empty, which means recording never starts); required by voice-consent mode |
+| `--facilitator-config`        | (none)                           | none                | JSON file with the facilitator name, company, meeting start and end (ISO 8601 UTC), agenda hand-offs, optional time announcements, `botSpeakerName`, `internalSpeakerNames`, and `externalSpeakerNames`; voice-consent mode requires the file |
 | `--transcribe`                | (none)                           | accepted            | No effect; voice-consent mode waits for approval before transcription                                                                                                                                                                                                                                                                                                         |
 | (env only)                    | `MEET_ACCOUNTS_FILE`             | none                | Path of the JSON account registry (see Accounts)                                                                                                                                                                                                                                                                                                                              |
 | (env only)                    | `MEET_GOOGLE_EMAIL`              | account default     | Override login email                                                                                                                                                                                                                                                                                                                                                          |
@@ -372,16 +372,15 @@ Consent is attributed to the speaker of the Meet caption row that carries the an
 The bot's own name is taken from `botSpeakerName`; `internalSpeakerNames` is the list of
 speaker names supplied by the caller. An empty or missing list makes voice-consent mode refuse to
 start. `externalSpeakerNames` is the list of invitee display names supplied by the caller.
-A caption speaker matching `botSpeakerName` or
-`internalSpeakerNames` is internal; one matching `externalSpeakerNames` is external; one
-matching neither, or both, is unidentified. An empty external list never starts recording.
+Names are matched after NFKC normalization, case folding, and whitespace removal, regardless of word order; spaced and unspaced forms match. The bounded search gives up on very long ambiguous names. A speaker matching an `externalSpeakerNames` entry and no `internalSpeakerNames` or `botSpeakerName` entry is external. A speaker matching an internal name only is internal; a speaker matching both lists or neither list is unidentified. A guest whose meeting display name matches no supplied external name is never recorded.
 Recording starts only when at least one external participant approves and nobody refuses; transcription-only starts the same way after a
 refusal to recording. An answer with no caption, or with an unidentified speaker, is
 unclear: it is asked once more and never starts recording. Each record in
 `voice-consent.jsonl` names the participant class and the speaker name that gave the answer.
-A voice request to stop recording or transcription (for example 「録画を止めてください」
-or 「文字起こしを止めてください」) stops both and deletes the recording and the transcript
-files written by the run. The consent record is kept.
+A voice request or a matching caption from a non-bot speaker to stop recording or transcription
+(for example 「録画を止めてください」 or 「文字起こしを止めてください」) stops both and
+deletes the recording and transcript files written by the run. Captions can trigger this after
+the voice session closes. The consent record is kept.
 
 ## Container image
 
