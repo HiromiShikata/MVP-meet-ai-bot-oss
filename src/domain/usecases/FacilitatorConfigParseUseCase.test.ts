@@ -182,3 +182,22 @@ describe('parseFacilitatorConfig', () => {
     );
   });
 });
+
+describe('parseFacilitatorConfig removed guest fields', () => {
+  it.each<[string, Record<string, unknown>]>([
+    [
+      'well-formed values',
+      {
+        externalGuestCount: 1,
+        internalGuestNames: [['Hanako Aoyama']],
+      },
+    ],
+    [
+      'values of the wrong type',
+      { externalGuestCount: '1', internalGuestNames: 'Hanako Aoyama' },
+    ],
+    ['null values', { externalGuestCount: null, internalGuestNames: null }],
+  ])('drops the removed guest fields holding %s', (_values, removedFields) => {
+    expect(parse({ ...validRaw, ...removedFields })).toEqual(parse(validRaw));
+  });
+});

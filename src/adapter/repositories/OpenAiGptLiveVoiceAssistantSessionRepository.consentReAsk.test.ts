@@ -88,6 +88,7 @@ const startConsent = async () => {
   return {
     transport,
     consent,
+    useCase,
     stop: async () => {
       stopped = true;
       await jest.advanceTimersByTimeAsync(60000);
@@ -124,7 +125,7 @@ describe('consent re-ask with the live session', () => {
   afterEach(() => jest.useRealTimers());
 
   it('does not repeat the question after the participant answered during the apology', async () => {
-    const { transport, consent, stop } = await startConsent();
+    const { transport, consent, useCase, stop } = await startConsent();
     await botSpeaks(transport);
     transport.emit('local.input_speech.started');
     transport.emit('session.input_transcript.delta', 'いいえ、録画は結構です');
@@ -140,6 +141,11 @@ describe('consent re-ask with the live session', () => {
       'session.input_transcript.delta',
       'はい、文字起こしは大丈夫です。',
     );
+    useCase.noteCaption({
+      timestamp: 't',
+      speaker: 'Guest Taro',
+      text: 'はい、文字起こしは大丈夫です。',
+    });
     await jest.advanceTimersByTimeAsync(1500);
     transport.emit('local.input_speech.stopped');
     transport.emit('local.output_speech.stopped');

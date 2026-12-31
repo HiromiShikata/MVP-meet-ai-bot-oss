@@ -2382,3 +2382,86 @@ describe('session request contract', () => {
     expect(body.session).not.toHaveProperty('speech_eagerness');
   });
 });
+
+describe('OpenAiGptLiveVoiceAssistantSessionRepository isClosed', () => {
+  const sdpAnswer = (): Response =>
+    response({ transport: { sdp: 'answer-sdp' } });
+
+  const openRepository = async (
+    fetch: () => Promise<Response> = async () => sdpAnswer(),
+  ) => {
+    const transport = new FakeTransport();
+    const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
+      fetch,
+      readApiKey: () => 'test-key',
+      transport,
+      logError: jest.fn(),
+    });
+    await repository.open({ instructions: 'listen' });
+    const closeByServer = async (): Promise<void> => {
+      transport.handler?.({ type: 'session.closed' });
+      await jest.advanceTimersByTimeAsync(10);
+    };
+    return { repository, closeByServer };
+  };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('is false while the session is open and true after close', async () => {
+    const { repository } = await openRepository();
+    expect(repository.isClosed()).toBe(false);
+
+    await repository.close();
+
+    expect(repository.isClosed()).toBe(true);
+  });
+
+  it('is false while reconnecting and after the session reconnected', async () => {
+    const releaseReconnect: { current: (() => void) | null } = {
+      current: null,
+    };
+    let fetchCount = 0;
+    const { repository, closeByServer } = await openRepository(async () => {
+      fetchCount += 1;
+      if (fetchCount > 1)
+        await new Promise<void>((resolve) => {
+          releaseReconnect.current = resolve;
+        });
+      return sdpAnswer();
+    });
+
+    await closeByServer();
+    expect(fetchCount).toBe(2);
+    expect(repository.isClosed()).toBe(false);
+
+    releaseReconnect.current?.();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(repository.isClosed()).toBe(false);
+  });
+
+  it('is true once the reconnect limit is reached', async () => {
+    const { repository, closeByServer } = await openRepository();
+    for (let closure = 0; closure < MAX_SESSION_RECONNECTS; closure += 1) {
+      await closeByServer();
+      expect(repository.isClosed()).toBe(false);
+    }
+
+    await closeByServer();
+
+    expect(repository.isClosed()).toBe(true);
+  });
+
+  it('is true after a failed reconnect', async () => {
+    let fetchCount = 0;
+    const { repository, closeByServer } = await openRepository(async () => {
+      fetchCount += 1;
+      if (fetchCount > 1) throw new Error('network down');
+      return sdpAnswer();
+    });
+
+    await closeByServer();
+
+    expect(repository.isClosed()).toBe(true);
+  });
+});

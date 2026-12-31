@@ -408,6 +408,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       this.waitingReply = finish;
     });
   billedSeconds = (): number => this.options.transport.billedSeconds();
+  isClosed = (): boolean => this.closed;
   close = (): Promise<void> => {
     this.closingRequested = true;
     return (this.closePromise ??= this.shutdown());

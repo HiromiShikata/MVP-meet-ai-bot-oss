@@ -29,5 +29,6 @@ export interface VoiceAssistantSessionRepository {
   listenForSpeechActivity: (handler: () => void) => void;
   listenForSpeech?: (handler: (speech: VoiceSpeech) => void) => void;
   billedSeconds: () => number;
+  isClosed: () => boolean;
   close: () => Promise<void>;
 }
