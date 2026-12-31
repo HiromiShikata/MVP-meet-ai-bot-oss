@@ -285,11 +285,21 @@ const writeFifo = async (
   stream.on('error', () => undefined);
   const closed = once(stream, 'close').catch(() => undefined);
   await Promise.race([once(stream, 'open').catch(() => undefined), closed]);
+  const startedAt = Date.now();
+  let writtenBytes = 0;
   for (const chunk of chunks) {
     if (stream.destroyed) break;
     if (chunk.delayMs > 0)
       await new Promise((resolve) => setTimeout(resolve, chunk.delayMs));
-    stream.write(chunk.data);
+    for (let offset = 0; offset < chunk.data.length; offset += 1920) {
+      if (stream.destroyed) break;
+      const waitMs = startedAt + (writtenBytes / 2 / 48000) * 1000 - Date.now();
+      if (waitMs > 0)
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const data = chunk.data.subarray(offset, offset + 1920);
+      stream.write(data);
+      writtenBytes += data.length;
+    }
   }
   stream.end();
   await closed;
@@ -639,10 +649,7 @@ describe('CdpTabMeetingRecorder real ffmpeg finalization', () => {
       const frame = await createVideoFrame(harness.directory);
       await harness.recorder.start(outputPath);
       emitFrames(harness.cdp, frame);
-      await Promise.all([
-        harness.audioExited(),
-        new Promise((resolve) => setTimeout(resolve, 1000)),
-      ]);
+      await harness.audioExited();
       await expect(harness.recorder.stop()).rejects.toThrow();
       expect(
         harness.events.some((event) => event.includes('audio capture')),
