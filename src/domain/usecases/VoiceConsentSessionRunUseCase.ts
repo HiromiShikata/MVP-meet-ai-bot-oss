@@ -181,13 +181,13 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         this.recordingStartedAtMs = this.options.now();
         const recordingStart =
           this.options.recorder?.start() ?? Promise.resolve();
-        const failedAtOnce = await Promise.race([
-          recordingStart.then(
-            () => false,
-            () => true,
-          ),
-          new Promise<boolean>((resolve) => setTimeout(resolve, 0, false)),
-        ]);
+        let failedAtOnce = false;
+        void recordingStart.catch(() => {
+          failedAtOnce = true;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
         if (!failedAtOnce)
           acknowledgement = this.options.session.speak(
             configuredLine(
@@ -206,7 +206,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         this.options.log(`Recording start failed: ${String(error)}`);
         await this.options.session.speak(
           acknowledgement === null
-            ? 'ありがとうございます。では文字起こしだけ開始させていただきます。'
+            ? configuredLine(
+                this.options.facilitator,
+                'grantedTranscriptOnly',
+                'ありがとうございます。では文字起こしだけ開始させていただきます。',
+              )
             : '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
         );
         await this.options.conversationRecorder?.grantConsent();
@@ -404,6 +408,10 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       let answer: VoiceAnswerParticipantDecision | null = null;
       let event: VoiceConsentEvent;
       if (reply) {
+        const classifiedAnswer = classifyConsentAnswer(
+          reply.utterance,
+          question,
+        );
         const normalizedReply = normalizeQuestionGuardText(reply.utterance);
         const normalizedQuestion = normalizeQuestionGuardText(text);
         const normalizedNotHeard = normalizeQuestionGuardText(
@@ -413,23 +421,20 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             'すみません、もう一度お伺いしてもよろしいでしょうか？',
           ),
         );
+        const isRefusal =
+          reply.reply === 'refused' || classifiedAnswer.recording === 'refused';
+        const isPartialQuestionEcho =
+          normalizedReply.length >= 8 &&
+          [normalizedQuestion, normalizedNotHeard].some((candidate) =>
+            candidate.includes(normalizedReply),
+          );
         if (
           normalizedReply === normalizedQuestion ||
           normalizedReply === normalizedNotHeard ||
-          (normalizedReply.length >= 8 &&
-            [normalizedQuestion, normalizedNotHeard].some((candidate) =>
-              candidate.includes(normalizedReply),
-            ))
+          (isPartialQuestionEcho && !isRefusal)
         )
           continue;
-        const classifiedAnswer = classifyConsentAnswer(
-          reply.utterance,
-          question,
-        );
-        if (
-          reply.reply === 'refused' ||
-          classifiedAnswer.recording === 'refused'
-        ) {
+        if (isRefusal) {
           event = {
             kind: 'reply',
             reply: 'refused',
@@ -446,7 +451,8 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             );
           if (
             question === 'recording-and-transcription' &&
-            classifiedAnswer.transcription === 'refused'
+            (classifiedAnswer.transcription === 'refused' ||
+              (isPartialQuestionEcho && isRefusal))
           ) {
             return 'both-refused';
           }

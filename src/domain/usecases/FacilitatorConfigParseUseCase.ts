@@ -1,6 +1,8 @@
-import { FacilitatorConfig } from '../entities/FacilitatorConfig';
+import {
+  FacilitatorConfig,
+  FacilitatorLineSceneKey,
+} from '../entities/FacilitatorConfig';
 import { FACILITATOR_VOICES } from '../entities/FacilitatorVoice';
-import { FacilitatorLineSceneKey } from '../entities/FacilitatorConfig';
 import { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
@@ -167,14 +169,6 @@ const parseSpokenLines = (
       throw new Error(
         `Facilitator config lines[${index}] must have string sceneKey and text`,
       );
-    const hasUnknownLineFields = Object.keys(line).some(
-      (key) => key !== 'sceneKey' && key !== 'text',
-    );
-    if (
-      hasUnknownLineFields &&
-      spokenLines[line.sceneKey as FacilitatorLineSceneKey] !== undefined
-    )
-      continue;
     if (
       FACILITATOR_LINE_SCENE_KEYS.includes(
         line.sceneKey as FacilitatorLineSceneKey,
