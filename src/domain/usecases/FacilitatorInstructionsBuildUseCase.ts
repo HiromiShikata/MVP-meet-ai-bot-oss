@@ -27,5 +27,5 @@ export const buildFacilitatorInstructions = (
   if (config === null) return `${ROLE_WITHOUT_CONFIG}${SHARED_RULES}`;
   const agenda = config.agenda.map((item) => item.title).join('、');
   const currentAgenda = config.agenda[0]?.title ?? 'なし';
-  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
 };
