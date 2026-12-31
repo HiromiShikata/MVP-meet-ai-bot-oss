@@ -1,12 +1,17 @@
-import { ChildProcess, spawnSync } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import { EventEmitter } from 'events';
-import { promises as fsPromises, createWriteStream } from 'fs';
+import {
+  createReadStream,
+  promises as fsPromises,
+  createWriteStream,
+} from 'fs';
 import { mkdtemp, readFile } from 'fs/promises';
 import { once } from 'events';
 import { join } from 'path';
 import { CDPSession, Page } from 'playwright';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
 import {
+  buildExternalAudioCaptureArguments,
   buildTabRecordingMuxArguments,
   CdpTabMeetingRecorder,
 } from './CdpTabMeetingRecorder';
@@ -159,6 +164,23 @@ const readToneOnsetMs = (inputPath: string): number => {
   return Number(match?.[1]) * 1000;
 };
 
+const readBandOnsetMs = (inputPath: string, frequency: number): number => {
+  const result = runCommand('ffmpeg', [
+    '-i',
+    inputPath,
+    '-af',
+    `bandpass=frequency=${frequency}:width_type=h:width=100,silencedetect=noise=-35dB:d=0.1`,
+    '-f',
+    'null',
+    '-',
+  ]);
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  const match = result.stderr.match(/silence_end:\s*(-?\d+(?:\.\d+)?)/);
+  expect(match).not.toBeNull();
+  return Number(match?.[1]) * 1000;
+};
+
 const readToneEndMs = (inputPath: string): number => {
   const result = runCommand('ffmpeg', [
     '-i',
@@ -189,8 +211,20 @@ const makeRawTone = (frequency: number, durationMs: number): Buffer => {
   return samples;
 };
 
-const replacePulseInputs = (args: string[], fifoPaths: string[]): string[] => {
+const readFilterOriginsSeconds = (args: string[]): string[] => {
+  const filterGraph = args[args.indexOf('-filter_complex') + 1];
+  return [...filterGraph.matchAll(/asetpts=PTS-(\d+\.\d+)\/TB/g)].map(
+    (match) => match[1],
+  );
+};
+
+const replacePulseInputs = (
+  args: string[],
+  fifoPaths: string[],
+  extraOffsetsSeconds: number[] = [],
+): string[] => {
   const replaced = [...args];
+  const originsSeconds = readFilterOriginsSeconds(args);
   let fifoIndex = 0;
   for (let index = 0; index < replaced.length; index += 1) {
     if (replaced[index] !== 'pulse') continue;
@@ -200,6 +234,11 @@ const replacePulseInputs = (args: string[], fifoPaths: string[]): string[] => {
     replaced.splice(
       index + 1,
       2,
+      '-itsoffset',
+      String(
+        Number(originsSeconds[fifoIndex]) +
+          (extraOffsetsSeconds[fifoIndex] ?? 0),
+      ),
       '-re',
       '-ar',
       '48000',
@@ -209,9 +248,10 @@ const replacePulseInputs = (args: string[], fifoPaths: string[]): string[] => {
       fifoPaths[fifoIndex],
     );
     fifoIndex += 1;
-    index += 5;
+    index += 7;
   }
   expect(fifoIndex).toBe(fifoPaths.length);
+  expect(originsSeconds).toHaveLength(fifoPaths.length);
   return replaced;
 };
 
@@ -243,14 +283,16 @@ const writeFifo = async (
   const stream = createWriteStream(fifoPath);
   writers.add(stream);
   stream.on('error', () => undefined);
-  await once(stream, 'open');
+  const closed = once(stream, 'close').catch(() => undefined);
+  await Promise.race([once(stream, 'open').catch(() => undefined), closed]);
   for (const chunk of chunks) {
+    if (stream.destroyed) break;
     if (chunk.delayMs > 0)
       await new Promise((resolve) => setTimeout(resolve, chunk.delayMs));
     stream.write(chunk.data);
   }
   stream.end();
-  await once(stream, 'close');
+  await closed;
 };
 
 type RecorderHarness = {
@@ -260,13 +302,29 @@ type RecorderHarness = {
   recorder: CdpTabMeetingRecorder;
   audioSpawned: Promise<void>;
   audioFinished: () => Promise<void>;
+  audioExited: () => Promise<void>;
   cleanup: () => Promise<void>;
+};
+
+const killOnceFileExists = async (
+  process: ChildProcess,
+  filePath: string,
+): Promise<void> => {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const exists = await fsPromises.access(filePath).then(
+      () => true,
+      () => false,
+    );
+    if (exists) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  process.kill('SIGKILL');
 };
 
 const buildRealHarness = async (
   audioChunks: Array<{ data: Buffer; delayMs: number }>,
   breakAudio = false,
-  stopTimeoutMs = 10000,
+  stopTimeoutMs = 60000,
 ): Promise<RecorderHarness> => {
   const directory = await createTrackedDirectory('.cdp-recorder-');
   const fifoPaths = [
@@ -289,6 +347,7 @@ const buildRealHarness = async (
   const defaultSpawner = baseRecorder.spawnProcess;
   let resolveAudioSpawned: () => void = () => undefined;
   let audioFinished = Promise.resolve();
+  let audioExited = Promise.resolve();
   const audioSpawned = new Promise<void>((resolve) => {
     resolveAudioSpawned = resolve;
   });
@@ -301,7 +360,10 @@ const buildRealHarness = async (
     trackedProcesses.add(process);
     if (isAudio) {
       resolveAudioSpawned();
-      if (breakAudio) setTimeout(() => process.kill('SIGKILL'), 500);
+      audioExited = new Promise<void>((resolve) => {
+        process.once('close', () => resolve());
+      });
+      if (breakAudio) void killOnceFileExists(process, args[args.length - 1]);
       audioFinished = Promise.all(
         fifoPaths.map((fifoPath) => {
           const writerPromise = writeFifo(fifoPath, audioChunks, writers);
@@ -325,9 +387,19 @@ const buildRealHarness = async (
     recorder,
     audioSpawned,
     audioFinished: () => audioFinished,
+    audioExited: () => audioExited,
     cleanup: async () => {
+      const drains = [...writers]
+        .filter((writer) => !writer.closed)
+        .map((writer) => {
+          const drain = createReadStream(String(writer.path));
+          drain.on('error', () => undefined);
+          drain.resume();
+          return drain;
+        });
       for (const writer of writers) writer.destroy();
       await Promise.allSettled(writerPromises);
+      for (const drain of drains) drain.destroy();
       await fsPromises.rm(directory, { recursive: true, force: true });
     },
   };
@@ -436,6 +508,82 @@ describe('CdpTabMeetingRecorder external audio ffmpeg contract', () => {
   });
 });
 
+const makeRawSilence = (durationMs: number): Buffer =>
+  Buffer.alloc(Math.floor((48000 * durationMs) / 1000) * 2);
+
+describe('CdpTabMeetingRecorder origin-aligned capture', () => {
+  it('starts both tones at the same absolute moment when the two inputs begin at different times', async () => {
+    const directory = await createTrackedDirectory('.cdp-recorder-');
+    const fifoPaths = [
+      join(directory, 'mic.fifo'),
+      join(directory, 'speaker.fifo'),
+    ];
+    for (const fifoPath of fifoPaths) {
+      const result = runCommand('mkfifo', [fifoPath]);
+      expect(result.status).toBe(0);
+    }
+    const originAtMs = 1767000000000;
+    const toneStartOffsetMs = 1500;
+    const outputPath = join(directory, 'aligned.webm');
+    const captureArguments = replacePulseInputs(
+      buildExternalAudioCaptureArguments({
+        audioInputPath: outputPath,
+        originAtMs,
+      }),
+      fifoPaths,
+      [0.2, 1.0],
+    ).filter((argument) => argument !== '-re');
+    const ffmpeg = spawn('ffmpeg', captureArguments, {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    trackedProcesses.add(ffmpeg);
+    let stderr = '';
+    ffmpeg.stderr?.on('data', (chunk: Buffer) => {
+      stderr = `${stderr}${chunk.toString()}`.slice(-4000);
+    });
+    const exited = once(ffmpeg, 'close');
+    const writers = new Set<ReturnType<typeof createWriteStream>>();
+    await Promise.all([
+      writeFifo(
+        fifoPaths[0],
+        [
+          {
+            data: Buffer.concat([
+              makeRawSilence(toneStartOffsetMs - 200),
+              makeRawTone(440, 1000),
+            ]),
+            delayMs: 0,
+          },
+        ],
+        writers,
+      ),
+      writeFifo(
+        fifoPaths[1],
+        [
+          {
+            data: Buffer.concat([
+              makeRawSilence(toneStartOffsetMs - 1000),
+              makeRawTone(880, 1000),
+            ]),
+            delayMs: 0,
+          },
+        ],
+        writers,
+      ),
+    ]);
+    const [exitCode] = await exited;
+    expect({ exitCode, stderr: exitCode === 0 ? '' : stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
+    const tone440Ms = readBandOnsetMs(outputPath, 440);
+    const tone880Ms = readBandOnsetMs(outputPath, 880);
+    expect(Math.abs(tone440Ms - toneStartOffsetMs)).toBeLessThanOrEqual(50);
+    expect(Math.abs(tone880Ms - toneStartOffsetMs)).toBeLessThanOrEqual(50);
+    expect(Math.abs(tone440Ms - tone880Ms)).toBeLessThanOrEqual(50);
+  });
+});
+
 describe('CdpTabMeetingRecorder real ffmpeg finalization', () => {
   it('saves one playable mp4 with video and audio and removes intermediates after stop', async () => {
     const harness = await buildRealHarness([
@@ -491,7 +639,7 @@ describe('CdpTabMeetingRecorder real ffmpeg finalization', () => {
       const frame = await createVideoFrame(harness.directory);
       await harness.recorder.start(outputPath);
       emitFrames(harness.cdp, frame);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await harness.audioExited();
       await expect(harness.recorder.stop()).rejects.toThrow();
       expect(
         harness.events.some((event) => event.includes('audio capture')),

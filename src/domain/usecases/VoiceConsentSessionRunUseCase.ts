@@ -323,7 +323,8 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           this.facilitation?.onParticipantWords(this.options.now());
       }
     } else if (speech.text === '') {
-      if (speech.completed) this.facilitation?.onBotVoiceEnded(this.options.now());
+      if (speech.completed)
+        this.facilitation?.onBotVoiceEnded(this.options.now());
       else this.facilitation?.onBotVoiceStarted();
     } else if (speech.instructed !== true) {
       this.facilitation?.onSelfSpokenText({
