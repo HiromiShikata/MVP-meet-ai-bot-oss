@@ -17,64 +17,116 @@ export const normalizeForMatch = (text: string): string =>
     .replace(/[\s、。,.!！?？]/g, '')
     .toLowerCase();
 
-const MAX_NAME_MATCH_SEARCH_STEPS = 10000;
+const MAX_NAME_MATCH_SEARCH_STEPS = 1024;
 
-const nameWords = (name: string): string[] =>
-  name.normalize('NFKC').toLowerCase().trim().split(/\s+/);
+type PreparedName = {
+  compact: string;
+  characterMultiset: string;
+  wordLengthMultiset: string;
+  sortedWords: string;
+  words: string[];
+};
+
+const prepareName = (name: string): PreparedName => {
+  const words = name
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== '')
+    .sort((left, right) => right.length - left.length);
+  const compact = words.join('');
+  return {
+    compact,
+    characterMultiset: [...compact].sort().join(''),
+    wordLengthMultiset: words
+      .map((word) => word.length)
+      .sort((left, right) => left - right)
+      .join(','),
+    sortedWords: JSON.stringify(words.slice().sort()),
+    words,
+  };
+};
 
 const canSpellCompactName = (compact: string, words: string[]): boolean => {
-  const failedStates = new Set<string>();
-  const used = new Array(words.length).fill(false);
+  const failedStates = new Set<bigint>();
+  const allWordsMask = (1n << BigInt(words.length)) - 1n;
   let searchSteps = 0;
 
-  const search = (offset: number, remainingWords: number): boolean => {
-    if (offset === compact.length) return remainingWords === 0;
-    if (remainingWords === 0 || searchSteps >= MAX_NAME_MATCH_SEARCH_STEPS)
+  const search = (offset: number, usedMask: bigint): boolean => {
+    if (offset === compact.length) return usedMask === allWordsMask;
+    if (usedMask === allWordsMask || searchSteps >= MAX_NAME_MATCH_SEARCH_STEPS)
       return false;
-    const state = `${offset}:${used.map((isUsed) => (isUsed ? '1' : '0')).join('')}`;
+    const state = (usedMask << 32n) | BigInt(offset);
     if (failedStates.has(state)) return false;
     searchSteps += 1;
 
-    const triedWords = new Set<string>();
+    let previousWord = '';
     for (let index = 0; index < words.length; index += 1) {
       const word = words[index];
       if (
-        used[index] ||
-        triedWords.has(word) ||
+        (usedMask & (1n << BigInt(index))) !== 0n ||
+        word === previousWord ||
         !compact.startsWith(word, offset)
       )
         continue;
-      triedWords.add(word);
-      used[index] = true;
-      if (search(offset + word.length, remainingWords - 1)) return true;
-      used[index] = false;
+      previousWord = word;
+      if (search(offset + word.length, usedMask | (1n << BigInt(index))))
+        return true;
     }
     failedStates.add(state);
     return false;
   };
 
-  return search(0, words.length);
+  return search(0, 0n);
 };
 
-export const namesMatch = (left: string, right: string): boolean => {
-  const leftWords = nameWords(left);
-  const rightWords = nameWords(right);
-  if (
-    (leftWords.length === 1 && leftWords[0] === '') ||
-    (rightWords.length === 1 && rightWords[0] === '')
-  )
-    return false;
-  if (leftWords.slice().sort().join('') === rightWords.slice().sort().join(''))
-    return true;
-  return (
-    canSpellCompactName(leftWords.join(''), rightWords) ||
-    canSpellCompactName(rightWords.join(''), leftWords)
-  );
-};
+class NameMatchCache {
+  private readonly prepared = new Map<string, PreparedName>();
+  private readonly matches = new WeakMap<
+    PreparedName,
+    WeakMap<PreparedName, boolean>
+  >();
+
+  match = (left: string, right: string): boolean => {
+    const leftName = this.get(left);
+    const rightName = this.get(right);
+    let rightMatches = this.matches.get(leftName);
+    if (rightMatches?.has(rightName)) return rightMatches.get(rightName)!;
+    const result =
+      leftName.compact !== '' &&
+      rightName.compact !== '' &&
+      leftName.compact.length === rightName.compact.length &&
+      leftName.characterMultiset === rightName.characterMultiset &&
+      (leftName.sortedWords === rightName.sortedWords ||
+        leftName.wordLengthMultiset !== rightName.wordLengthMultiset) &&
+      (leftName.sortedWords === rightName.sortedWords ||
+        canSpellCompactName(leftName.compact, rightName.words) ||
+        canSpellCompactName(rightName.compact, leftName.words));
+    if (!rightMatches) {
+      rightMatches = new WeakMap();
+      this.matches.set(leftName, rightMatches);
+    }
+    rightMatches.set(rightName, result);
+    return result;
+  };
+
+  private get = (name: string): PreparedName => {
+    const existing = this.prepared.get(name);
+    if (existing) return existing;
+    const prepared = prepareName(name);
+    this.prepared.set(name, prepared);
+    return prepared;
+  };
+}
+
+export const namesMatch = (left: string, right: string): boolean =>
+  new NameMatchCache().match(left, right);
 
 const internalGuestNamesMatchDifferentParticipants = (
   internalGuestNames: string[][],
   participantNames: string[],
+  namesMatchInDecision: NameMatchCache,
 ): boolean => {
   if (internalGuestNames.length === 0) return false;
   const availableParticipants = participantNames;
@@ -91,7 +143,10 @@ const internalGuestNamesMatchDifferentParticipants = (
       if (
         visited[participantIndex] ||
         !internalGuestNames[guestIndex].some((guestName) =>
-          namesMatch(guestName, availableParticipants[participantIndex]),
+          namesMatchInDecision.match(
+            guestName,
+            availableParticipants[participantIndex],
+          ),
         )
       )
         continue;
@@ -136,27 +191,34 @@ export const decideParticipantSpeakerName = (input: {
   activeSpeakerNames: string[];
   captionSpeakerName: string | null;
 }): string | null => {
+  const namesMatchInDecision = new NameMatchCache();
   const participants: string[] = [];
   for (const name of input.participantNames) {
     if (
       normalizeForMatch(name) !== '' &&
-      !participants.some((participant) => namesMatch(participant, name))
+      !participants.some((participant) =>
+        namesMatchInDecision.match(participant, name),
+      )
     )
       participants.push(name);
   }
   if (participants.length === 1) return participants[0];
   if (participants.length < 2) return null;
   const activeNames = participants.filter((participant) =>
-    input.activeSpeakerNames.some((name) => namesMatch(name, participant)),
+    input.activeSpeakerNames.some((name) =>
+      namesMatchInDecision.match(name, participant),
+    ),
   );
   if (activeNames.length === 1) return activeNames[0];
   if (
     input.captionSpeakerName !== null &&
-    participants.some((name) => namesMatch(name, input.captionSpeakerName!))
+    participants.some((name) =>
+      namesMatchInDecision.match(name, input.captionSpeakerName!),
+    )
   )
     return (
       participants.find((name) =>
-        namesMatch(name, input.captionSpeakerName!),
+        namesMatchInDecision.match(name, input.captionSpeakerName!),
       ) ?? null
     );
   return null;
@@ -170,6 +232,7 @@ export const decideAnswerParticipant = (input: {
   externalGuestCount?: number;
   internalGuestNames?: string[][];
 }): VoiceAnswerParticipant => {
+  const namesMatchInDecision = new NameMatchCache();
   if (input.speakerName === null || normalizeForMatch(input.speakerName) === '')
     return 'unidentified';
   const canJudgeExternal =
@@ -180,12 +243,12 @@ export const decideAnswerParticipant = (input: {
     ...(input.internalGuestNames?.flat() ?? []),
   ];
   const isInternal = internalNames.some((name) =>
-    namesMatch(name, input.speakerName as string),
+    namesMatchInDecision.match(name, input.speakerName as string),
   );
   const isExternal =
     canJudgeExternal &&
     input.externalSpeakerNames.some((name) =>
-      namesMatch(name, input.speakerName as string),
+      namesMatchInDecision.match(name, input.speakerName as string),
     );
   if (isExternal && !isInternal) return 'external';
   if (isInternal && !isExternal) return 'internal';
@@ -197,12 +260,15 @@ export const decideAnswerParticipant = (input: {
   ) {
     const externalParticipantCount = input.otherParticipantNames.filter(
       (name) =>
-        !internalNames.some((internalName) => namesMatch(name, internalName)),
+        !internalNames.some((internalName) =>
+          namesMatchInDecision.match(name, internalName),
+        ),
     ).length;
     if (
       internalGuestNamesMatchDifferentParticipants(
         input.internalGuestNames,
         input.otherParticipantNames,
+        namesMatchInDecision,
       ) &&
       externalParticipantCount >= 1 &&
       externalParticipantCount <= input.externalGuestCount

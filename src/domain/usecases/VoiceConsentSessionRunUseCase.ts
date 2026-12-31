@@ -452,7 +452,8 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         speakerName: decidedSpeakerName,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
-        ...participantContext,
+        externalGuestCount: participantContext.externalGuestCount,
+        internalGuestNames: participantContext.internalGuestNames,
       });
       if (participant !== 'unidentified') {
         decision = {
