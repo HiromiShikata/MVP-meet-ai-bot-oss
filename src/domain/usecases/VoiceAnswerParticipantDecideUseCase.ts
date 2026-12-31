@@ -119,10 +119,7 @@ export const decideAnswerParticipant = (input: {
     if (
       hasInternalParticipant &&
       externalParticipantCount >= 1 &&
-      externalParticipantCount <= input.externalGuestCount &&
-      input.otherParticipantNames.some((name) =>
-        namesMatch(name, input.speakerName as string),
-      )
+      externalParticipantCount <= input.externalGuestCount
     )
       return 'external';
   }
@@ -137,6 +134,9 @@ export class VoiceAnswerParticipantDecideUseCase {
     toMs: number;
     internalSpeakerNames: string[];
     externalSpeakerNames: string[];
+    otherParticipantNames?: string[];
+    externalGuestCount?: number;
+    internalGuestNamesComplete?: boolean;
   }): VoiceAnswerParticipantDecision => {
     const unidentified: VoiceAnswerParticipantDecision = {
       participant: 'unidentified',
@@ -184,6 +184,9 @@ export class VoiceAnswerParticipantDecideUseCase {
       speakerName,
       internalSpeakerNames: input.internalSpeakerNames,
       externalSpeakerNames: input.externalSpeakerNames,
+      otherParticipantNames: input.otherParticipantNames,
+      externalGuestCount: input.externalGuestCount,
+      internalGuestNamesComplete: input.internalGuestNamesComplete,
     });
     if (participant === 'unidentified') return unidentified;
     return {

@@ -42,7 +42,7 @@ import {
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
 
-export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 0;
+export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 1000;
 const MAX_CAPTION_ROWS = 500;
 
 const STOP_REQUEST_PATTERN =
@@ -433,6 +433,12 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       activeSpeakerNames,
       captionSpeakerName,
     });
+    const participantContext = {
+      otherParticipantNames: participantNames,
+      externalGuestCount: this.options.facilitator?.externalGuestCount,
+      internalGuestNamesComplete:
+        this.options.facilitator?.internalGuestNamesComplete,
+    };
     let decision = this.participantDecider.run({
       utterance: reply.utterance,
       captionRows: this.captionRows,
@@ -440,16 +446,14 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       toMs: reply.atMs,
       internalSpeakerNames: this.internalSpeakerNames(),
       externalSpeakerNames: this.externalSpeakerNames(),
+      ...participantContext,
     });
     if (decidedSpeakerName !== null) {
       const participant = decideAnswerParticipant({
         speakerName: decidedSpeakerName,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
-        otherParticipantNames: participantNames,
-        externalGuestCount: this.options.facilitator?.externalGuestCount,
-        internalGuestNamesComplete:
-          this.options.facilitator?.internalGuestNamesComplete,
+        ...participantContext,
       });
       if (participant !== 'unidentified') {
         decision = {
@@ -459,6 +463,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       }
     }
     while (
+      reply.reply !== 'refused' &&
       decision.participant === 'unidentified' &&
       elapsedMs < CAPTION_ATTRIBUTION_MAX_WAIT_MS
     ) {
@@ -475,6 +480,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         toMs: reply.atMs + elapsedMs,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
+        ...participantContext,
       });
     }
     this.options.log(

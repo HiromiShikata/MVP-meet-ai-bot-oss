@@ -376,8 +376,8 @@ A name match uses NFKC, case-insensitive comparison, whitespace removal, and eit
 whitespace-separated name words. A caption speaker matching `botSpeakerName` or
 `internalSpeakerNames` is internal; a speaker matching `externalSpeakerNames` and no internal name
 is external. When both optional guest fields are present, an otherwise unknown speaker is external
-only when the directory contains an internal match and between one and `externalGuestCount`
-participants that match no internal name. Missing guest fields disable that rule. A speaker matching
+only when `internalGuestNamesComplete` is true, the directory contains an internal match, and between one and
+`externalGuestCount` participants match no internal name. Missing guest fields disable that rule. A speaker matching
 both internal and external names, or no name, is unidentified. An empty external list never starts
 recording.
 Recording starts only when at least one external participant approves and nobody refuses; transcription-only starts the same way after a
