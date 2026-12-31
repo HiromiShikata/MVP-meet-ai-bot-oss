@@ -1736,7 +1736,11 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     'records when the answerer %#: configured external %s is shown in the meeting as %s',
     async (configured, shown) => {
       await expect(
-        answerYes({ external: [configured], caption: shown }),
+        answerYes({
+          internal: ['Ichiro Midori'],
+          external: [configured],
+          caption: shown,
+        }),
       ).resolves.toEqual(recordedAsExternal);
       await expect(
         answerYes({
