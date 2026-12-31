@@ -19,7 +19,10 @@ import {
   RecordingConsentGate,
   RecordingConsentScope,
 } from './adapter-interfaces/RecordingConsentGate';
-import { buildFacilitatorInstructions } from './FacilitatorInstructionsBuildUseCase';
+import {
+  buildAgendaUpdateInstruction,
+  buildFacilitatorInstructions,
+} from './FacilitatorInstructionsBuildUseCase';
 import { FacilitationRunUseCase } from './FacilitationRunUseCase';
 import {
   VoiceConsentDecideUseCase,
@@ -109,113 +112,132 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             if (text === options.facilitator?.closingText)
               this.closingSpokenAtMs = options.now();
           },
+          onAgendaAdvanced: (currentAgendaIndex) =>
+            options.session.appendInstructions?.(
+              buildAgendaUpdateInstruction(
+                options.facilitator!,
+                currentAgendaIndex,
+              ),
+            ),
         })
       : null;
   }
 
   requestRecordingConsent = async (): Promise<RecordingConsentScope> => {
-    if (this.mustStop()) return this.finishNotGranted();
-    const instructions = buildFacilitatorInstructions(
-      this.options.facilitator ?? null,
-    );
-    await this.options.session.open({
-      instructions: this.options.agenda
-        ? `${instructions}\n今日の議題: ${this.options.agenda}`
-        : instructions,
-    });
-    if (this.options.recorder?.prepare) await this.options.recorder.prepare();
-    this.options.session.listenForUtterances(this.handleUtterance);
-    this.options.session.listenForSpeech?.(this.handleSpeech);
-    const greeting = this.facilitation?.greet() ?? null;
-    const greetingSpeech =
-      greeting !== null && greeting !== ''
-        ? this.options.session.speak(greeting)
-        : Promise.resolve();
-    void this.options.participantDirectory
-      ?.listOtherParticipantNames()
-      .catch((error) =>
-        this.options.log(`Participant directory unavailable: ${String(error)}`),
-      );
+    this.options.session.beginExclusiveSpeech?.();
+    try {
+      return await this.requestRecordingConsentInternal();
+    } finally {
+      this.options.session.endExclusiveSpeech?.();
+    }
+  };
 
-    const recording = await this.askQuestion(
-      'recording-and-transcription',
-      RECORDING_CONSENT_QUESTION,
-    );
-    await greetingSpeech;
-    if (recording === 'ok') {
+  private requestRecordingConsentInternal =
+    async (): Promise<RecordingConsentScope> => {
       if (this.mustStop()) return this.finishNotGranted();
-      let acknowledgement: Promise<void> | null = null;
-      try {
-        await this.options.conversationRecorder?.clearCaption?.();
-        this.recordingStartedAtMs = this.options.now();
-        const recordingStart =
-          this.options.recorder?.start() ?? Promise.resolve();
-        const failedAtOnce = await Promise.race([
-          recordingStart.then(
-            () => false,
-            () => true,
+      const instructions = buildFacilitatorInstructions(
+        this.options.facilitator ?? null,
+      );
+      await this.options.session.open({
+        instructions: this.options.agenda
+          ? `${instructions}\n今日の議題: ${this.options.agenda}`
+          : instructions,
+      });
+      if (this.options.recorder?.prepare) await this.options.recorder.prepare();
+      this.options.session.listenForUtterances(this.handleUtterance);
+      this.options.session.listenForSpeech?.(this.handleSpeech);
+      const greeting = this.facilitation?.greet() ?? null;
+      const greetingSpeech =
+        greeting !== null && greeting !== ''
+          ? this.options.session.speak(greeting)
+          : Promise.resolve();
+      void this.options.participantDirectory
+        ?.listOtherParticipantNames()
+        .catch((error) =>
+          this.options.log(
+            `Participant directory unavailable: ${String(error)}`,
           ),
-          new Promise<boolean>((resolve) => setTimeout(resolve, 0, false)),
-        ]);
-        if (!failedAtOnce)
-          acknowledgement = this.options.session.speak(
-            'ありがとうございます。では開始させていただきます。',
-          );
-        await recordingStart;
-        this.options.conversationRecorder?.noteRecordingStarted(
-          this.options.recorder?.recordingOriginAtMs?.() ??
-            this.recordingStartedAtMs,
         );
-        await acknowledgement;
-      } catch (error) {
-        this.options.log(`Recording start failed: ${String(error)}`);
+
+      const recording = await this.askQuestion(
+        'recording-and-transcription',
+        RECORDING_CONSENT_QUESTION,
+      );
+      await greetingSpeech;
+      if (recording === 'ok') {
+        if (this.mustStop()) return this.finishNotGranted();
+        let acknowledgement: Promise<void> | null = null;
+        try {
+          await this.options.conversationRecorder?.clearCaption?.();
+          this.recordingStartedAtMs = this.options.now();
+          const recordingStart =
+            this.options.recorder?.start() ?? Promise.resolve();
+          const failedAtOnce = await Promise.race([
+            recordingStart.then(
+              () => false,
+              () => true,
+            ),
+            new Promise<boolean>((resolve) => setTimeout(resolve, 0, false)),
+          ]);
+          if (!failedAtOnce)
+            acknowledgement = this.options.session.speak(
+              'ありがとうございます。では開始させていただきます。',
+            );
+          await recordingStart;
+          this.options.conversationRecorder?.noteRecordingStarted(
+            this.options.recorder?.recordingOriginAtMs?.() ??
+              this.recordingStartedAtMs,
+          );
+          await acknowledgement;
+        } catch (error) {
+          this.options.log(`Recording start failed: ${String(error)}`);
+          await this.options.session.speak(
+            acknowledgement === null
+              ? 'ありがとうございます。では文字起こしだけ開始させていただきます。'
+              : '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
+          );
+          await this.options.conversationRecorder?.grantConsent();
+          this.consentActive = true;
+          void this.watchCost();
+          return 'transcription-only';
+        }
+        await this.options.conversationRecorder?.grantConsent();
+        this.consentActive = true;
+        void this.watchCost();
+        return 'granted';
+      }
+      if (recording === 'both-refused') {
+        if (!this.mustStop() && !this.stopRequested)
+          await this.options.session.speak(
+            '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+          );
+        await this.discardConversationLog();
+        return this.finishNotGranted();
+      }
+      if (this.mustStop()) return this.finishNotGranted();
+      if (recording !== 'refused') {
+        return this.finishNotGranted();
+      }
+      const transcription = await this.askQuestion(
+        'transcription',
+        TRANSCRIPTION_CONSENT_QUESTION,
+      );
+      if (transcription === 'ok' && !this.mustStop()) {
         await this.options.session.speak(
-          acknowledgement === null
-            ? 'ありがとうございます。では文字起こしだけ開始させていただきます。'
-            : '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
+          'ありがとうございます。では文字起こしだけ開始させていただきます。',
         );
         await this.options.conversationRecorder?.grantConsent();
         this.consentActive = true;
         void this.watchCost();
         return 'transcription-only';
       }
-      await this.options.conversationRecorder?.grantConsent();
-      this.consentActive = true;
-      void this.watchCost();
-      return 'granted';
-    }
-    if (recording === 'both-refused') {
       if (!this.mustStop() && !this.stopRequested)
         await this.options.session.speak(
           '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
         );
       await this.discardConversationLog();
       return this.finishNotGranted();
-    }
-    if (this.mustStop()) return this.finishNotGranted();
-    if (recording !== 'refused') {
-      return this.finishNotGranted();
-    }
-    const transcription = await this.askQuestion(
-      'transcription',
-      TRANSCRIPTION_CONSENT_QUESTION,
-    );
-    if (transcription === 'ok' && !this.mustStop()) {
-      await this.options.session.speak(
-        'ありがとうございます。では文字起こしだけ開始させていただきます。',
-      );
-      await this.options.conversationRecorder?.grantConsent();
-      this.consentActive = true;
-      void this.watchCost();
-      return 'transcription-only';
-    }
-    if (!this.mustStop() && !this.stopRequested)
-      await this.options.session.speak(
-        '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
-      );
-    await this.discardConversationLog();
-    return this.finishNotGranted();
-  };
+    };
 
   recordingClosingSpokenAtMs = (): number | null => this.closingSpokenAtMs;
 

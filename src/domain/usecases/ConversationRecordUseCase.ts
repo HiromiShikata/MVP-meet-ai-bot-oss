@@ -119,6 +119,8 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (speech.instructed === true) {
       this.enqueue(async () => {
         this.instructedLetterCounts.push(countLetters(speech.text));
+        this.speakers.bot.unclaimedVoiceStartedAtMs = null;
+        this.speakers.bot.voiceOn = false;
       });
       return;
     }

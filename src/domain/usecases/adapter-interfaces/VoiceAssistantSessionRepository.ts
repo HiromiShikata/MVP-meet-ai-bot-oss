@@ -19,6 +19,9 @@ export interface VoiceAssistantSessionRepository {
   startReAsk(): void;
   participantSpokeSinceReAskStarted(): boolean;
   speak: (text: string, delivery?: VoiceSpeechDelivery) => Promise<void>;
+  beginExclusiveSpeech?(): void;
+  endExclusiveSpeech?(): void;
+  appendInstructions?(text: string): void;
   waitForConsentReply: (
     timeoutMs: number,
   ) => Promise<VoiceConsentReplyEvent | null>;

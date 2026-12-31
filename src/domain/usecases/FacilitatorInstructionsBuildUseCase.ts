@@ -23,9 +23,20 @@ const japanTimeText = (atMs: number): string => {
 
 export const buildFacilitatorInstructions = (
   config: FacilitatorConfig | null,
+  currentAgendaIndex = 0,
 ): string => {
   if (config === null) return `${ROLE_WITHOUT_CONFIG}${SHARED_RULES}`;
   const agenda = config.agenda.map((item) => item.title).join('、');
-  const currentAgenda = config.agenda[0]?.title ?? 'なし';
-  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+  const currentAgenda = config.agenda[currentAgendaIndex]?.title ?? 'なし';
+  const nextAgenda = config.agenda[currentAgendaIndex + 1]?.title ?? 'なし';
+  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。次の議題は${nextAgenda}です。「次の議題は何ですか」と尋ねられたら、次の議題だけを答えてください。議題一覧の全体は答えないでください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+};
+
+export const buildAgendaUpdateInstruction = (
+  config: FacilitatorConfig,
+  currentAgendaIndex: number,
+): string => {
+  const currentAgenda = config.agenda[currentAgendaIndex]?.title ?? 'なし';
+  const nextAgenda = config.agenda[currentAgendaIndex + 1]?.title ?? 'なし';
+  return `議題が更新されました。現在の議題は${currentAgenda}です。次の議題は${nextAgenda}です。この更新には何も答えないでください。`;
 };

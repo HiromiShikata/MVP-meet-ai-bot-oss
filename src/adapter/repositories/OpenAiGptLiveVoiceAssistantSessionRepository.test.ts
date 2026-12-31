@@ -58,8 +58,9 @@ const buildRepository = (transport = new FakeTransport()) =>
 const acceptLastSpeech = (transport: FakeTransport): void => {
   const event = [...transport.events]
     .reverse()
-    .find((candidate: Record<string, unknown>) =>
-      candidate.type === 'session.instructions.append',
+    .find(
+      (candidate: Record<string, unknown>) =>
+        candidate.type === 'session.instructions.append',
     );
   if (event === undefined) throw new Error('speech append was not sent');
   transport.handler?.({

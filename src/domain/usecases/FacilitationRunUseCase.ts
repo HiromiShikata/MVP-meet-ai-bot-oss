@@ -11,7 +11,8 @@ const AGENDA_HANDOFF_REQUEST_PATTERN = /次の議題|次に進|次へ|次の話�
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
 
 export const isAgendaHandOffRequest = (utterance: string): boolean =>
-  AGENDA_HANDOFF_REQUEST_PATTERN.test(utterance);
+  AGENDA_HANDOFF_REQUEST_PATTERN.test(utterance) &&
+  !/次の(?:議題|話題|項目).*(?:何|なに|って)/u.test(utterance);
 
 export const timeAnnouncementText = (minutesLeft: number): string =>
   `お時間まで残り約${minutesLeft}分です。`;
@@ -24,7 +25,11 @@ export const isSpeechQuiet = (input: {
   input.nowMs - input.lastSpeechActivityAtMs >=
   (input.quietMs ?? FACILITATION_QUIET_MS);
 
-type QueuedLine = { text: string; waitsForOwedAnswer: boolean };
+type QueuedLine = {
+  text: string;
+  waitsForOwedAnswer: boolean;
+  agendaIndex: number | null;
+};
 
 export class FacilitationRunUseCase {
   private readonly queue: QueuedLine[] = [];
@@ -49,6 +54,7 @@ export class FacilitationRunUseCase {
       speak: (text: string) => Promise<void>;
       log: (message: string) => void;
       onSpoken?: (text: string) => void;
+      onAgendaAdvanced?: (currentAgendaIndex: number) => void;
     },
   ) {}
 
@@ -107,7 +113,7 @@ export class FacilitationRunUseCase {
       return;
     }
     this.agendaIndex += 1;
-    this.queueReply(item.handOffText);
+    this.queueReply(item.handOffText, this.agendaIndex);
   };
 
   tick = async (nowMs: number): Promise<void> => {
@@ -132,19 +138,22 @@ export class FacilitationRunUseCase {
     this.queue.length = 0;
   };
 
-  private queueReply = (text: string): void => {
+  private queueReply = (
+    text: string,
+    agendaIndex: number | null = null,
+  ): void => {
     const firstAnnouncement = this.queue.findIndex(
       (line) => line.waitsForOwedAnswer,
     );
     this.queue.splice(
       firstAnnouncement === -1 ? this.queue.length : firstAnnouncement,
       0,
-      { text, waitsForOwedAnswer: false },
+      { text, waitsForOwedAnswer: false, agendaIndex },
     );
   };
 
   private queueAnnouncement = (text: string): void => {
-    this.queue.push({ text, waitsForOwedAnswer: true });
+    this.queue.push({ text, waitsForOwedAnswer: true, agendaIndex: null });
   };
 
   private isAnswerOwed = (nowMs: number): boolean =>
@@ -190,6 +199,8 @@ export class FacilitationRunUseCase {
     try {
       await this.options.speak(text);
       this.options.onSpoken?.(text);
+      if (line.agendaIndex !== null)
+        this.options.onAgendaAdvanced?.(line.agendaIndex - 1);
     } catch (error) {
       this.options.log(
         `Facilitator speech failed: ${error instanceof Error ? error.message : String(error)}`,

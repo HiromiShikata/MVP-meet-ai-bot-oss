@@ -306,7 +306,11 @@ describe('VoiceConsentSessionRunUseCase', () => {
     {
       name: 'both refused',
       replies: [
-        { reply: 'refused' as const, utterance: '録画も文字起こしも結構です', atMs: 1000 },
+        {
+          reply: 'refused' as const,
+          utterance: '録画も文字起こしも結構です',
+          atMs: 1000,
+        },
       ],
       expected: 'not-granted' as const,
     },
@@ -314,22 +318,32 @@ describe('VoiceConsentSessionRunUseCase', () => {
       name: 'recording refused only',
       replies: [
         { reply: 'refused' as const, utterance: '録画は結構です', atMs: 1000 },
-        { reply: 'ok' as const, utterance: '文字起こしはお願いします', atMs: 1100 },
+        {
+          reply: 'ok' as const,
+          utterance: '文字起こしはお願いします',
+          atMs: 1100,
+        },
       ],
       expected: 'transcription-only' as const,
     },
-  ])('ends exclusive speech for every consent outcome: $name', async ({ replies, expected }) => {
-    const session = new FakeSession();
-    session.replies = replies;
-    const useCase = run(session, [], {
-      captions: replies.map((reply) => ({ speaker: 'Guest Taro', text: reply.utterance })),
-      sleep: inertCostWatchSleep,
-      isStopped: () => false,
-    });
+  ])(
+    'ends exclusive speech for every consent outcome: $name',
+    async ({ replies, expected }) => {
+      const session = new FakeSession();
+      session.replies = replies;
+      const useCase = run(session, [], {
+        captions: replies.map((reply) => ({
+          speaker: 'Guest Taro',
+          text: reply.utterance,
+        })),
+        sleep: inertCostWatchSleep,
+        isStopped: () => false,
+      });
 
-    await expect(useCase.requestRecordingConsent()).resolves.toBe(expected);
-    expect(session.exclusiveEvents).toEqual(['begin', 'end']);
-  });
+      await expect(useCase.requestRecordingConsent()).resolves.toBe(expected);
+      expect(session.exclusiveEvents).toEqual(['begin', 'end']);
+    },
+  );
 
   it('does not open when the cost limit already requires closing and closes idempotently', async () => {
     const session = new FakeSession();

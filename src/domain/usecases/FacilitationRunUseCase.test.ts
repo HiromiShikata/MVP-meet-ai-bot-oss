@@ -148,13 +148,12 @@ describe('FacilitationRunUseCase', () => {
     expect(isAgendaHandOffRequest('今日は暑いです')).toBe(false);
   });
 
-  it.each([
-    '次の議題は何ですか',
-    '次の話題は何',
-    '次の項目って何ですか',
-  ])('does not advance for a next-item question: %s', (utterance) => {
-    expect(isAgendaHandOffRequest(utterance)).toBe(false);
-  });
+  it.each(['次の議題は何ですか', '次の話題は何', '次の項目って何ですか'])(
+    'does not advance for a next-item question: %s',
+    (utterance) => {
+      expect(isAgendaHandOffRequest(utterance)).toBe(false);
+    },
+  );
 
   it('reports the current agenda index after a hand-off finishes', async () => {
     const advanced: number[] = [];
