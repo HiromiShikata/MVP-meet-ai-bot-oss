@@ -297,7 +297,7 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     delayedFailure.replies = [{ reply: 'ok', utterance: 'はい', atMs: 1_001 }];
     const recorder = {
       start: async () => {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
         throw new Error('failure');
       },
     };
