@@ -235,8 +235,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.speechStopped = false;
     this.pendingSpeechTranscript = '';
     this.speechAcceptanceEventId = randomUUID();
-    if (this.exclusiveSpeech && !this.outputSpeechMuted)
-      this.options.transport.setOutputMuted(true);
+    if (this.exclusiveSpeech) this.setOutputMuted(true);
     else this.releaseMutedOutputSpeech();
     this.pendingSpeechVersion += 1;
     this.outputTranscriptSettled = null;
@@ -265,14 +264,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   beginExclusiveSpeech = (): void => {
     this.exclusiveSpeech = true;
-    this.options.transport.setOutputMuted(true);
-    this.outputSpeechMuted = true;
+    this.setOutputMuted(true);
   };
 
   endExclusiveSpeech = (): void => {
     this.exclusiveSpeech = false;
-    this.outputSpeechMuted = false;
-    this.options.transport.setOutputMuted(false);
+    this.setOutputMuted(false, true);
+    this.outputSpeechFrameHeld = false;
   };
 
   appendInstructions = (text: string): void => {
@@ -405,6 +403,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.closed) return;
     if (event.type === 'local.input_speech.started') {
       this.inputSpeechActive = true;
+      if (this.exclusiveSpeech && this.lastExclusiveSpeechText !== null)
+        this.setOutputMuted(true);
       if (this.participantSpeechSinceReAsk !== null)
         this.participantSpeechSinceReAsk = true;
       this.queuedSpeech = this.queuedSpeech.filter((queued) => {
@@ -462,7 +462,16 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.outputSpeechFrameHeld;
       if (heldByMute) this.outputSpeechFrameHeld = true;
       if (this.speechAccepted && !this.speechStarted)
-        this.markSpeechStarted(true);
+        this.markSpeechStarted(
+          this.pendingSpeechTranscript === '' ||
+            this.isTranscriptConsistentWith(this.pendingSpeechText ?? ''),
+        );
+      else if (
+        this.speechAccepted &&
+        this.exclusiveSpeech &&
+        !this.isTranscriptConsistentWith(this.pendingSpeechText ?? '')
+      )
+        this.setOutputMuted(true);
       if (
         heldByMute &&
         !this.outputSpeechMuted &&
@@ -534,12 +543,25 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
           /[\p{P}\s]/gu,
           '',
         );
-        if (
+        const expected = this.pendingSpeechText?.replace(/[\p{P}\s]/gu, '');
+        const consistent =
+          received !== '' &&
+          expected !== undefined &&
+          (expected.startsWith(received) ||
+            received.includes(expected.slice(0, 4)));
+        const started =
           firstFour !== undefined &&
           firstFour !== '' &&
-          received.startsWith(firstFour)
-        )
-          this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
+          (received.startsWith(firstFour) ||
+            this.pendingSpeechTranscript.includes(firstFour));
+        if (consistent) {
+          if (started)
+            this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
+          if (this.exclusiveSpeech && !this.outputSpeechActiveAtAcceptance)
+            this.setOutputMuted(false);
+        } else if (this.exclusiveSpeech) {
+          this.setOutputMuted(true);
+        }
       }
       if (this.botTranscriptBuffer === '') {
         this.outputSpeechStartedBeforeTranscript = this.outputSpeechActive;
@@ -549,14 +571,22 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       if (this.outputSpeechStartedAtMs === null)
         this.outputSpeechStartedAtMs = Date.now();
       this.botTranscriptBuffer += event.delta;
+      if (this.speechStopped && this.isPendingSentenceTranscript())
+        this.resetSpeechQuietTimer();
       const receivedPendingSentence = this.isPendingSentenceTranscript();
+      if (
+        this.exclusiveSpeech &&
+        this.pendingSpeechText === null &&
+        this.lastExclusiveSpeechText !== null &&
+        !this.isTranscriptConsistentWith(this.lastExclusiveSpeechText)
+      )
+        this.setOutputMuted(true);
       const backchannel = isBackchannel(this.botTranscriptBuffer);
       const backchannelPrefix = isBackchannelPrefix(this.botTranscriptBuffer);
       if (!hadOutputSpeech && this.pendingSpeechText === null && backchannel) {
         if (!this.outputSpeechMuted) {
-          this.outputSpeechMuted = true;
           this.outputSpeechMuteUtterance = true;
-          this.options.transport.setOutputMuted(true);
+          this.setOutputMuted(true);
         }
       }
       const suppressOutput =
@@ -650,10 +680,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       this.outputFrameSpeechId = null;
     }
     this.speechCompletion = null;
-    if (this.exclusiveSpeech && !this.outputSpeechMuted) {
-      this.outputSpeechMuted = true;
-      this.options.transport.setOutputMuted(true);
-    }
     completion?.();
     this.pendingSpeechText = null;
     this.speechCompletionWaiter?.();
@@ -673,8 +699,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       }
     }, SPEECH_END_TIMEOUT_MS);
     if (this.exclusiveSpeech && allowOutputUnmute) {
-      this.outputSpeechMuted = false;
-      this.options.transport.setOutputMuted(false);
+      this.setOutputMuted(false);
       this.releaseOutputSpeechFrame();
     }
   };
@@ -682,6 +707,15 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private markSpeechStopped = (): void => {
     if (!this.speechStarted) return;
     this.speechStopped = true;
+    if (this.speechQuietTimer !== null) clearTimeout(this.speechQuietTimer);
+    this.speechQuietTimer = setTimeout(() => {
+      this.speechQuietTimer = null;
+      if (this.speechStopped && this.speechCompletion !== null)
+        this.finishSpeechCompletion();
+    }, SPEECH_END_QUIET_MS);
+  };
+
+  private resetSpeechQuietTimer = (): void => {
     if (this.speechQuietTimer !== null) clearTimeout(this.speechQuietTimer);
     this.speechQuietTimer = setTimeout(() => {
       this.speechQuietTimer = null;
@@ -701,8 +735,23 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private releaseMutedOutputSpeech = (): void => {
     if (!this.outputSpeechMuted) return;
     if (this.exclusiveSpeech) return;
-    this.outputSpeechMuted = false;
-    this.options.transport.setOutputMuted(false);
+    this.setOutputMuted(false);
+  };
+
+  private setOutputMuted = (muted: boolean, force = false): void => {
+    if (!force && this.outputSpeechMuted === muted) return;
+    this.outputSpeechMuted = muted;
+    this.options.transport.setOutputMuted(muted);
+  };
+
+  private isTranscriptConsistentWith = (expected: string): boolean => {
+    const received = this.botTranscriptBuffer.replace(/[\p{P}\s]/gu, '');
+    const normalizedExpected = expected.replace(/[\p{P}\s]/gu, '');
+    return (
+      received !== '' &&
+      (normalizedExpected.startsWith(received) ||
+        received.includes(normalizedExpected.slice(0, 4)))
+    );
   };
 
   private releaseOutputSpeechFrame = (): void => {
