@@ -16,6 +16,14 @@ export const isAgendaHandOffRequest = (utterance: string): boolean =>
 export const timeAnnouncementText = (minutesLeft: number): string =>
   `お時間まで残り約${minutesLeft}分です。`;
 
+const configuredLine = (
+  config: FacilitatorConfig,
+  sceneKey: 'timeRemaining' | 'wrapUp',
+): string | null => {
+  const text = config.spokenLines?.[sceneKey];
+  return text !== undefined && text.trim() !== '' ? text : null;
+};
+
 export const isSpeechQuiet = (input: {
   nowMs: number;
   lastSpeechActivityAtMs: number;
@@ -118,7 +126,14 @@ export class FacilitationRunUseCase {
       alreadyAnnouncedMinutes: this.announcedMinutes,
     })) {
       this.announcedMinutes.push(minutes);
-      this.queueAnnouncement(timeAnnouncementText(minutes));
+      const sceneKey =
+        minutes === 10 ? 'timeRemaining' : minutes === 5 ? 'wrapUp' : null;
+      this.queueAnnouncement(
+        sceneKey === null
+          ? timeAnnouncementText(minutes)
+          : (configuredLine(this.options.config, sceneKey) ??
+              timeAnnouncementText(minutes)),
+      );
     }
     if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
       this.closingQueued = true;
