@@ -54,9 +54,12 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
     jest.useFakeTimers();
     try {
       const transport = new TransportFake();
-      const fetch = jest.fn(async () => response());
+      const fetchMock = jest.fn<
+        Promise<Response>,
+        [RequestInfo | URL, RequestInit?]
+      >(async () => response());
       const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
-        fetch,
+        fetch: fetchMock as typeof globalThis.fetch,
         readApiKey: () => 'test-key',
         transport,
         logError: jest.fn(),
@@ -75,8 +78,8 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await speaking;
 
-      expect(fetch).toHaveBeenCalledTimes(2);
-      for (const call of fetch.mock.calls) {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const call of fetchMock.mock.calls) {
         const init = call[1];
         expect(JSON.parse(String(init?.body))).toMatchObject({
           session: { audio: { output: { voice: 'cedar' } } },

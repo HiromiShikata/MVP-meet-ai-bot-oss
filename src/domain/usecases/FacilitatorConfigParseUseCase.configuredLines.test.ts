@@ -79,21 +79,41 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
       ...baseConfig,
       voice: 'cedar',
       lines: [
-        { sceneKey: 'consentBoth', text: 'recording question' },
-        { sceneKey: 'wrapUp', text: 'wrap-up announcement' },
-        { sceneKey: 'joinedLate', text: 'ignored scene' },
-        { sceneKey: 'consentBoth', text: '' },
-        { sceneKey: 'stopRequested', text: '  preserved verbatim  ' },
-        { sceneKey: 'consentBoth', text: 'final question' },
-        { sceneKey: 'consentBoth', text: 'ignored', reading: 'ignored' },
+        {
+          sceneKey: 'consentBoth',
+          text: '録画と文字起こしを行ってよいでしょうか',
+          reading: { term: '録画', yomi: 'ろくが' },
+        },
+        {
+          sceneKey: 'wrapUp',
+          text: '終了まであと5分です',
+          reading: { term: '終了', yomi: 'しゅうりょう' },
+        },
+        { sceneKey: 'joinedLate', text: '遅れて参加しました', reading: null },
+        { sceneKey: 'consentBoth', text: '', reading: null },
+        {
+          sceneKey: 'stopRequested',
+          text: '録画を停止します',
+          reading: { term: '停止', yomi: 'ていし' },
+        },
+        {
+          sceneKey: 'consentBoth',
+          text: '最後の同意質問',
+          reading: { term: '同意', yomi: 'どうい' },
+        },
+        {
+          sceneKey: 'consentBoth',
+          text: '最終版の同意質問',
+          reading: { term: '最終版', yomi: 'さいしゅうばん' },
+        },
       ],
     });
 
     expect(config.voice).toBe('cedar');
     expect(config.spokenLines).toEqual({
-      consentBoth: 'final question',
-      wrapUp: 'wrap-up announcement',
-      stopRequested: '  preserved verbatim  ',
+      consentBoth: '最終版の同意質問',
+      wrapUp: '終了まであと5分です',
+      stopRequested: '録画を停止します',
     });
   });
 

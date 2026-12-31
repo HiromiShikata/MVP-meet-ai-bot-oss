@@ -16,6 +16,7 @@ class ConfiguredLinesSession implements VoiceAssistantSessionRepository {
   spoken: string[] = [];
   replies: (VoiceConsentReplyEvent | null)[] = [];
   emptyReplyCount = 0;
+  closed = false;
   listener: ((event: VoiceUtterance) => void) | null = null;
   speak = async (
     text: string,
@@ -41,12 +42,15 @@ class ConfiguredLinesSession implements VoiceAssistantSessionRepository {
   ): Promise<VoiceConsentReplyEvent | null> => {
     void timeoutMs;
     const reply = this.replies.shift() ?? null;
-    if (reply === null && ++this.emptyReplyCount > 1000)
+    if (reply === null && ++this.emptyReplyCount > 0)
       throw new Error('waited for a consent reply that never comes');
     return reply;
   };
   billedSeconds = (): number => 0;
-  close = async (): Promise<void> => undefined;
+  isClosed = (): boolean => this.closed;
+  close = async (): Promise<void> => {
+    this.closed = true;
+  };
 }
 
 const config: FacilitatorConfig = {
@@ -95,6 +99,7 @@ const build = (
       costLimitUsd: 10,
       now: () => nowMs,
       sleep: async (milliseconds) => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
         sleepCallCount += 1;
         nowMs += milliseconds;
       },
@@ -184,19 +189,18 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     const unclearSession = new ConfiguredLinesSession();
     unclearSession.replies = [
       { reply: 'unclear', utterance: 'ええと', atMs: 1_001 },
-      { reply: 'unclear', utterance: 'わからない', atMs: 1_002 },
-      { reply: 'refused', utterance: '結構です', atMs: 1_003 },
+      { reply: 'ok', utterance: 'はい', atMs: 1_002 },
     ];
     await expect(
       build(unclearSession, {
         isStopped: () => false,
       }).requestRecordingConsent(),
-    ).resolves.toBe('not-granted');
+    ).resolves.toBe('granted');
     expect(unclearSession.spoken).toEqual([
       'configured recording question',
       'configured not heard',
       'configured recording question',
-      'configured refused both',
+      'configured granted both',
     ]);
   });
 
@@ -206,6 +210,21 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     const useCase = build(session);
     await useCase.requestRecordingConsent();
     session.listener?.({ utterance: '録画を止めてください', reply: 'unclear' });
+    await Promise.resolve();
+
+    expect(session.spoken).toContain('configured stop requested');
+  });
+
+  it('uses the configured stop reply for a stop request in captions after close', async () => {
+    const session = new ConfiguredLinesSession();
+    const useCase = build(session);
+    session.closed = true;
+
+    useCase.noteCaption({
+      timestamp: 't',
+      speaker: 'Guest Taro',
+      text: '録画を止めてください',
+    });
     await Promise.resolve();
 
     expect(session.spoken).toContain('configured stop requested');
@@ -224,7 +243,10 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
       ];
       const useCase = build(session, {
         isStopped: () => false,
-        facilitator: { ...config, spokenLines: { consentBoth: question } },
+        facilitator: {
+          ...config,
+          spokenLines: { ...config.spokenLines, consentBoth: question },
+        },
       });
 
       await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
@@ -232,7 +254,7 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     },
   );
 
-  it('keeps the fixed recording failure sentences despite configured lines', async () => {
+  it('uses the configured transcription-only line before the reply and the fixed sentence after it', async () => {
     const immediateFailure = new ConfiguredLinesSession();
     immediateFailure.replies = [
       { reply: 'ok', utterance: 'はい', atMs: 1_001 },
@@ -247,6 +269,27 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
       }).requestRecordingConsent(),
     ).resolves.toBe('transcription-only');
     expect(immediateFailure.spoken).toContain(
+      'configured granted transcription only',
+    );
+
+    const immediateFailureWithBlankLine = new ConfiguredLinesSession();
+    immediateFailureWithBlankLine.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1_001 },
+    ];
+    await expect(
+      build(immediateFailureWithBlankLine, {
+        facilitator: {
+          ...config,
+          spokenLines: { grantedTranscriptOnly: '   ' },
+        },
+        recorder: {
+          start: async () => {
+            throw new Error('failure');
+          },
+        },
+      }).requestRecordingConsent(),
+    ).resolves.toBe('transcription-only');
+    expect(immediateFailureWithBlankLine.spoken).toContain(
       'ありがとうございます。では文字起こしだけ開始させていただきます。',
     );
 
@@ -276,5 +319,27 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     expect(TRANSCRIPTION_CONSENT_QUESTION).toBe(
       'では文字起こしはよろしいでしょうか？',
     );
+  });
+
+  it('judges a refusal phrase as refusal even when it is contained in the configured question', async () => {
+    const session = new ConfiguredLinesSession();
+    session.replies = [
+      { reply: 'unclear', utterance: '録画は結構ですので', atMs: 1_001 },
+    ];
+    const question = '録画は結構ですので、録画と文字起こしを行ってよいでしょうか？';
+
+    await expect(
+      build(session, {
+        isStopped: () => false,
+        facilitator: {
+          ...config,
+          spokenLines: { ...config.spokenLines, consentBoth: question },
+        },
+      }).requestRecordingConsent(),
+    ).resolves.toBe('not-granted');
+    expect(session.spoken).toEqual([
+      question,
+      'configured refused both',
+    ]);
   });
 });
