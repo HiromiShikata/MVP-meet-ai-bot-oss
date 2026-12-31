@@ -1718,7 +1718,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     }
   });
 
-  it('keeps already sounding exclusive audio muted when it stops after acceptance', async () => {
+  it('opens already sounding exclusive audio at the post-acceptance sentence transcript', async () => {
     jest.useFakeTimers();
     try {
       const transport = new FakeTransport();
@@ -1736,7 +1736,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       });
       transport.handler?.({ type: 'local.output_speech.stopped' });
 
-      expect(transport.mutedStates).toEqual([true]);
+      expect(transport.mutedStates).toEqual([true, false]);
       expect(
         speeches.filter(
           (speech) =>
