@@ -785,8 +785,12 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
     );
   });
 
-  it('treats an answer as external when every other participant is outside the internal list, even without captions', async () => {
+  it('does not treat an answer as external only because no other participant is on the internal list', async () => {
     const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
+      { reply: 'ok', utterance: 'はい', atMs: 1300 },
+    ];
     const records: unknown[] = [];
     const useCase = run(session, records, {
       facilitator: { ...internalFacilitator, externalSpeakerNames: [] },
@@ -797,14 +801,12 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
       },
     });
 
-    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
-    expect(records).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          participant: 'external',
-          speakerName: 'Guest Taro',
-        }),
-      ]),
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(
+      'not-granted',
+    );
+    expect(grantedPhases(records)).toEqual([]);
+    expect(records).not.toContainEqual(
+      expect.objectContaining({ participant: 'external' }),
     );
   });
 
@@ -1637,5 +1639,377 @@ describe('recording acknowledgement timing contract', () => {
     expect(session.spoken).not.toContain(
       'ありがとうございます。では開始させていただきます。',
     );
+  });
+});
+
+describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
+  type GuestFields = {
+    externalGuestCount?: number;
+    internalGuestNamesComplete?: boolean;
+  };
+
+  type Meeting = {
+    internal?: string[];
+    external?: string[];
+    bot?: string;
+    guests?: GuestFields;
+    participants?: string[];
+    active?: string[];
+    caption?: string;
+  };
+
+  const completeGuests = (externalGuestCount: number): GuestFields => ({
+    externalGuestCount,
+    internalGuestNamesComplete: true,
+  });
+
+  const answerYes = async (meeting: Meeting) => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
+      { reply: 'ok', utterance: 'はい', atMs: 1300 },
+    ];
+    const records: {
+      state: { phase: string };
+      participant: string | null;
+    }[] = [];
+    const recorder = { start: jest.fn(async () => undefined) };
+    const { participants } = meeting;
+    const useCase = run(session, records as unknown[], {
+      facilitator: {
+        ...internalFacilitator,
+        greetingText: '',
+        botSpeakerName: meeting.bot ?? 'Facilitator',
+        internalSpeakerNames: meeting.internal ?? ['Hanako Aoyama'],
+        externalSpeakerNames: meeting.external ?? [],
+        ...meeting.guests,
+      },
+      captions:
+        meeting.caption === undefined
+          ? []
+          : [{ speaker: meeting.caption, text: 'はい' }],
+      participantDirectory:
+        participants === undefined
+          ? null
+          : {
+              listOtherParticipantNames: async () => participants,
+              listActiveSpeakerNames: async () => meeting.active ?? [],
+            },
+      recorder,
+    });
+    const scope = await useCase.requestRecordingConsent();
+    return {
+      scope,
+      recordingStarts: recorder.start.mock.calls.length,
+      judgements: records
+        .map((record) => record.participant)
+        .filter((participant) => participant !== null),
+    };
+  };
+
+  const recordedAsExternal = {
+    scope: 'granted',
+    recordingStarts: 1,
+    judgements: ['external'],
+  };
+
+  const expectNoRecording = (result: Awaited<ReturnType<typeof answerYes>>) => {
+    expect(result.scope).toBe('not-granted');
+    expect(result.recordingStarts).toBe(0);
+    expect(result.judgements).not.toContain('external');
+  };
+
+  const sameNames: [string, string][] = [
+    ['青山 花子', '花子 青山'],
+    ['青山 花子', '青山花子'],
+    ['青山花子', '花子 青山'],
+    ['花子 青山', '青山花子'],
+    ['青山 花子', '青山\u3000花子'],
+    ['Hanako Aoyama', 'aoyama hanako'],
+    ['Hanako Aoyama', 'HANAKO AOYAMA'],
+    ['Hanako Aoyama', 'AoyamaHanako'],
+    ['Hanako Aoyama', 'Ｈａｎａｋｏ　Ａｏｙａｍａ'],
+    ['アオヤマ ハナコ', 'ﾊﾅｺ ｱｵﾔﾏ'],
+  ];
+
+  it.each(sameNames)(
+    'records when the answerer %#: configured external %s is shown in the meeting as %s',
+    async (configured, shown) => {
+      await expect(
+        answerYes({ external: [configured], caption: shown }),
+      ).resolves.toEqual(recordedAsExternal);
+      await expect(
+        answerYes({
+          internal: ['Ichiro Midori'],
+          external: [configured],
+          participants: ['Ichiro Midori', shown],
+          active: [shown],
+        }),
+      ).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  it.each(sameNames)(
+    'does not record when the answerer %#: configured internal %s is shown in the meeting as %s',
+    async (configured, shown) => {
+      for (const meeting of [
+        { internal: [configured], caption: shown },
+        {
+          internal: [configured],
+          guests: completeGuests(1),
+          participants: [shown],
+          caption: shown,
+        },
+        {
+          internal: ['Ichiro Midori', configured],
+          guests: completeGuests(1),
+          participants: ['Ichiro Midori', shown],
+          active: [shown],
+        },
+      ]) {
+        const result = await answerYes(meeting);
+        expectNoRecording(result);
+        expect(result.judgements).toContain('internal');
+      }
+    },
+  );
+
+  it.each<[string, Meeting]>([
+    [
+      'the meeting has only one internal person',
+      { participants: ['Hanako Aoyama'], caption: 'Hanako Aoyama' },
+    ],
+    [
+      'the meeting has only internal people',
+      {
+        internal: ['Hanako Aoyama', 'Ichiro Midori'],
+        guests: completeGuests(2),
+        participants: ['aoyama hanako', 'MIDORI ICHIRO'],
+        active: ['aoyama hanako'],
+      },
+    ],
+    [
+      'the internal name is configured in kanji and shown romanized',
+      {
+        internal: ['青山 花子'],
+        participants: ['Hanako Aoyama'],
+        caption: 'Hanako Aoyama',
+      },
+    ],
+    [
+      'no one matches an internal name although one external guest is expected',
+      {
+        internal: ['青山 花子'],
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama'],
+        caption: 'Hanako Aoyama',
+      },
+    ],
+    [
+      'no one matches an internal name and several people are present',
+      {
+        internal: ['青山 花子'],
+        guests: completeGuests(5),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'no one matches an internal name and the answerer is unknown',
+      { participants: ['Jiro Sakurai', 'Saburo Kaede'] },
+    ],
+    [
+      'the answerer is unknown although the guest counts allow one',
+      {
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+      },
+    ],
+    [
+      'no external guest was invited',
+      {
+        guests: completeGuests(0),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'more people match no internal name than external guests were invited',
+      {
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Saburo Kaede'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'some internal guest has no name',
+      {
+        guests: {
+          externalGuestCount: 1,
+          internalGuestNamesComplete: false,
+        },
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'externalGuestCount is absent',
+      {
+        guests: { internalGuestNamesComplete: true },
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'internalGuestNamesComplete is absent',
+      {
+        guests: { externalGuestCount: 1 },
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'both guest fields are absent',
+      {
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'the answerer matches both an external and an internal name',
+      { external: ['Aoyama Hanako'], caption: 'Hanako Aoyama' },
+    ],
+    [
+      'the answerer matches both an external name and the bot name',
+      {
+        bot: 'Meeting Helper',
+        external: ['Helper Meeting'],
+        caption: 'Helper Meeting',
+      },
+    ],
+    [
+      'the answerer is the bot under another word order',
+      {
+        bot: 'Meeting Helper',
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama', 'helper meeting'],
+        active: ['helper meeting'],
+      },
+    ],
+    [
+      'the active speaker is internal while the caption shows the external guest',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        active: ['Hanako Aoyama'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+  ])('does not record when %s', async (_situation, meeting) => {
+    expectNoRecording(await answerYes(meeting));
+  });
+
+  it.each<[string, Meeting]>([
+    [
+      'the only outsider answers and one external guest is expected',
+      {
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+    [
+      'there are as many outsiders as invited external guests',
+      {
+        guests: completeGuests(2),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Saburo Kaede'],
+        active: ['Saburo Kaede'],
+      },
+    ],
+    [
+      'there are fewer outsiders than invited external guests',
+      {
+        guests: completeGuests(3),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        active: ['Jiro Sakurai'],
+      },
+    ],
+    [
+      'the internal person present is shown in another word order',
+      {
+        internal: ['青山 花子'],
+        guests: completeGuests(1),
+        participants: ['花子\u3000青山', 'Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
+      },
+    ],
+  ])('records when %s', async (_situation, meeting) => {
+    await expect(answerYes(meeting)).resolves.toEqual(recordedAsExternal);
+  });
+
+  it.each([
+    ['an internal person', 'Hanako Aoyama'],
+    ['an external guest', 'Jiro Sakurai'],
+    ['an unknown person', 'Saburo Kaede'],
+  ])(
+    'accepts a refusal of recording and transcription from %s',
+    async (_who, speaker) => {
+      const utterance = 'いいえ、録画も文字起こしも結構です';
+      const session = new FakeSession();
+      session.replies = [{ reply: 'refused', utterance, atMs: 1200 }];
+      const recorder = { start: jest.fn(async () => undefined) };
+      const useCase = run(session, [], {
+        facilitator: {
+          ...internalFacilitator,
+          greetingText: '',
+          internalSpeakerNames: ['Hanako Aoyama'],
+          externalSpeakerNames: ['Jiro Sakurai'],
+        },
+        captions: [{ speaker, text: utterance }],
+        recorder,
+      });
+
+      await expect(useCase.requestRecordingConsent()).resolves.toBe(
+        'not-granted',
+      );
+      expect(recorder.start).not.toHaveBeenCalled();
+      expect(session.spoken).toEqual([
+        RECORDING_CONSENT_QUESTION,
+        '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+      ]);
+    },
+  );
+
+  it.each([
+    ['an internal person', 'Hanako Aoyama'],
+    ['an external guest', 'Jiro Sakurai'],
+    ['an unknown person', 'Saburo Kaede'],
+  ])('accepts a stop request from %s', async (_who, speaker) => {
+    const session = new FakeSession();
+    const onStopRequested = jest.fn();
+    const useCase = run(session, [], {
+      facilitator: {
+        ...internalFacilitator,
+        greetingText: '',
+        internalSpeakerNames: ['Hanako Aoyama'],
+        externalSpeakerNames: ['Jiro Sakurai'],
+      },
+      captions: [{ speaker: 'Jiro Sakurai', text: 'はい' }],
+      onStopRequested,
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+
+    useCase.noteCaption({
+      timestamp: 't',
+      speaker,
+      text: '録画を止めてください',
+    });
+    session.listener?.({
+      utterance: '録画を止めてください',
+      reply: 'unclear',
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(onStopRequested).toHaveBeenCalledTimes(1);
   });
 });

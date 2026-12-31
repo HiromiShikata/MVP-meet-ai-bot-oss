@@ -182,3 +182,60 @@ describe('parseFacilitatorConfig', () => {
     );
   });
 });
+
+describe('parseFacilitatorConfig guest fields', () => {
+  it.each([
+    [0, true],
+    [1, false],
+    [3, true],
+  ])(
+    'parses externalGuestCount %s and internalGuestNamesComplete %s',
+    (externalGuestCount, internalGuestNamesComplete) => {
+      const config = parse({
+        ...validRaw,
+        externalGuestCount,
+        internalGuestNamesComplete,
+      });
+      expect(config).toHaveProperty('externalGuestCount', externalGuestCount);
+      expect(config).toHaveProperty(
+        'internalGuestNamesComplete',
+        internalGuestNamesComplete,
+      );
+    },
+  );
+
+  it.each([
+    ['externalGuestCount', { internalGuestNamesComplete: true }],
+    ['internalGuestNamesComplete', { externalGuestCount: 1 }],
+  ])('accepts a configuration without %s', (absentKey, presentFields) => {
+    const config = parse({ ...validRaw, ...presentFields });
+    expect(config).not.toHaveProperty(absentKey);
+    expect(config.externalSpeakerNames).toEqual(['Guest Taro']);
+  });
+
+  it('adds neither guest field to a configuration that has none', () => {
+    const config = parse(validRaw);
+    expect(config).not.toHaveProperty('externalGuestCount');
+    expect(config).not.toHaveProperty('internalGuestNamesComplete');
+  });
+
+  it.each([
+    ['externalGuestCount', '1'],
+    ['externalGuestCount', -1],
+    ['externalGuestCount', 1.5],
+    ['externalGuestCount', null],
+    ['externalGuestCount', Number.NaN],
+    ['internalGuestNamesComplete', 'true'],
+    ['internalGuestNamesComplete', 1],
+    ['internalGuestNamesComplete', null],
+  ])('rejects %s set to %p', (key, value) => {
+    expect(() =>
+      parse({
+        ...validRaw,
+        externalGuestCount: 1,
+        internalGuestNamesComplete: true,
+        [key]: value,
+      }),
+    ).toThrow(`Facilitator config field "${key}"`);
+  });
+});
