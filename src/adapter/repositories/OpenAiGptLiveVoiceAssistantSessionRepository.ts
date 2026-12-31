@@ -486,7 +486,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         (this.pendingSpeechTranscript === '' ||
           this.isPendingSpeechTranscriptConsistent())
       )
-        this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
+        this.markSpeechStarted(true);
       this.updateExclusiveSpeechMute('output-speech-started');
       if (
         heldByMute &&
