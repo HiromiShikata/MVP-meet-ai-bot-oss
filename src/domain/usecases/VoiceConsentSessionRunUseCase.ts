@@ -181,13 +181,13 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         this.recordingStartedAtMs = this.options.now();
         const recordingStart =
           this.options.recorder?.start() ?? Promise.resolve();
-        let failedAtOnce = false;
-        void recordingStart.catch(() => {
-          failedAtOnce = true;
-        });
-        await Promise.resolve();
-        await Promise.resolve();
-        await Promise.resolve();
+        const failedAtOnce = await Promise.race([
+          recordingStart.then(
+            () => false,
+            () => true,
+          ),
+          new Promise<boolean>((resolve) => setTimeout(resolve, 0, false)),
+        ]);
         if (!failedAtOnce)
           acknowledgement = this.options.session.speak(
             configuredLine(
@@ -451,8 +451,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             );
           if (
             question === 'recording-and-transcription' &&
-            (classifiedAnswer.transcription === 'refused' ||
-              (isPartialQuestionEcho && isRefusal))
+            classifiedAnswer.transcription === 'refused'
           ) {
             return 'both-refused';
           }
