@@ -1063,3 +1063,47 @@ describe('instructed bot speech timing', () => {
     ]);
   });
 });
+
+describe('caption display failure', () => {
+  it('keeps the spoken text in the log and logs the failure when showing the caption throws', async () => {
+    const repository = new FakeConversationLogRepository();
+    const screen = new FakeScreen();
+    screen.showCaption = async () => {
+      throw new Error('Target page, context or browser has been closed');
+    };
+    const log = jest.fn();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => 1000,
+      log,
+      participantDirectory: null,
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech({
+      speechId: 'bot-voice-1',
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: 1000,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'bot-text-1',
+      speakerRole: 'bot',
+      text: 'ありがとうございました。',
+      startedAtMs: 1000,
+      completed: true,
+    });
+    await recorder.flush();
+    expect(repository.entries.map((entry) => entry.text)).toEqual([
+      'ありがとうございました。',
+    ]);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Target page, context or browser has been closed',
+      ),
+    );
+  });
+});
