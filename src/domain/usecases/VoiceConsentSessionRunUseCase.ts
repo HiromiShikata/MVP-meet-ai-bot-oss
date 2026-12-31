@@ -39,6 +39,7 @@ import {
   decideParticipantSpeakerName,
   decideAnswerParticipant,
   normalizeForMatch,
+  namesMatch,
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
 
@@ -230,6 +231,15 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     if (this.captionRows.length > MAX_CAPTION_ROWS) {
       this.captionRows.splice(0, this.captionRows.length - MAX_CAPTION_ROWS);
     }
+    const botSpeakerName = this.options.facilitator?.botSpeakerName;
+    if (
+      this.options.session.isClosed() &&
+      (line.speaker === null ||
+        botSpeakerName === undefined ||
+        !namesMatch(line.speaker, botSpeakerName)) &&
+      isStopRecordingRequest(line.text)
+    )
+      this.requestStop();
   };
 
   tickFacilitation = async (): Promise<void> => {
@@ -250,16 +260,35 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     void this.facilitation?.tick(this.options.now());
     if (this.stopRequested) return;
     if (!isStopRecordingRequest(utterance)) return;
+    this.requestStop();
+  };
+
+  private requestStop = (): void => {
+    if (this.stopRequested) return;
     this.consentActive = false;
     this.stopRequested = true;
     this.options.log('Recording stopped by voice.');
-    this.stopSpeech = this.options.session.speak(
-      '承知いたしました。録画と文字起こしを止めて、これまでの記録も削除いたします。',
-    );
-    void this.stopSpeech.then(async () => {
+    this.stopSpeech = this.options.session
+      .speak(
+        '承知いたしました。録画と文字起こしを止めて、これまでの記録も削除いたします。',
+      )
+      .catch((error) => {
+        this.options.log(`Stop response failed: ${String(error)}`);
+      });
+    void this.discardStoppedConversation();
+  };
+
+  private discardStoppedConversation = async (): Promise<void> => {
+    try {
       await this.options.conversationRecorder?.discard();
+    } catch (error) {
+      this.options.log(`Stop recording discard failed: ${String(error)}`);
+    }
+    try {
       await this.options.onStopRequested?.();
-    });
+    } catch (error) {
+      this.options.log(`Stop recording callback failed: ${String(error)}`);
+    }
   };
 
   private handleSpeech = (speech: VoiceSpeech): void => {
@@ -533,6 +562,13 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
 
   private watchCost = async (): Promise<void> => {
     try {
+      if (
+        this.costDecider.run({
+          billedSeconds: this.options.session.billedSeconds(),
+          limitUsd: this.options.costLimitUsd,
+        }).type !== 'close'
+      )
+        await new Promise<void>((resolve) => setImmediate(resolve));
       while (!this.mustStop()) {
         const before = this.options.now();
         await this.options.sleep(1000);
@@ -546,7 +582,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           );
       }
     } finally {
-      await this.close();
+      if (!this.options.session.isClosed()) await this.close();
     }
   };
 }

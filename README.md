@@ -377,9 +377,10 @@ Recording starts only when at least one external participant approves and nobody
 refusal to recording. An answer with no caption, or with an unidentified speaker, is
 unclear: it is asked once more and never starts recording. Each record in
 `voice-consent.jsonl` names the participant class and the speaker name that gave the answer.
-A voice request to stop recording or transcription (for example 「録画を止めてください」
-or 「文字起こしを止めてください」) stops both and deletes the recording and the transcript
-files written by the run. The consent record is kept.
+A voice request or a matching caption from a non-bot speaker to stop recording or transcription
+(for example 「録画を止めてください」 or 「文字起こしを止めてください」) stops both and
+deletes the recording and transcript files written by the run. Captions can trigger this after
+the voice session closes. The consent record is kept.
 
 ## Container image
 
