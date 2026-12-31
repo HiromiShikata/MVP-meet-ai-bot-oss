@@ -24,6 +24,7 @@ export interface MeetSessionRepository {
   waitForAdmission: (timeoutMs: number) => Promise<boolean>;
   postChatMessage: (text: string) => Promise<ChatMessagePostResult>;
   enableJapaneseCaptions: () => Promise<void>;
+  setCaptionLanguageJapanese?: () => Promise<void>;
   observeCaptions: (onLine: (line: TranscriptLine) => void) => Promise<void>;
   isStillInCall: () => Promise<boolean>;
   countOtherParticipants: () => Promise<number | null>;

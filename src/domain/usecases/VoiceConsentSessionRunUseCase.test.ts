@@ -2638,3 +2638,202 @@ describe('VoiceConsentSessionRunUseCase stop request after the voice session clo
     );
   });
 });
+
+describe('VoiceConsentSessionRunUseCase caption observation and attribution timing', () => {
+  const REASK_TEXT = 'すみません、もう一度お伺いしてもよろしいでしょうか？';
+
+  it('asks the recording question only after caption observation starts', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'refused', utterance: 'いいえ', atMs: 1500 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1600 },
+    ];
+    const clock = { nowMs: 1000 };
+    const observation: { resolve: ((outcome: 'observing') => void) | null } = {
+      resolve: null,
+    };
+    const observed = new Promise<'observing'>((resolve) => {
+      observation.resolve = resolve;
+    });
+    const questionSpokenAtMs: number[] = [];
+    session.onSpeak = (text) => {
+      if (text === RECORDING_CONSENT_QUESTION) {
+        questionSpokenAtMs.push(clock.nowMs);
+      }
+    };
+    const useCase = run(session, [], {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        clock.nowMs += milliseconds;
+        if (clock.nowMs >= 1300) observation.resolve?.('observing');
+      },
+      isStopped: () => false,
+      captions: [],
+    });
+
+    await useCase.requestRecordingConsent({
+      observed,
+      event: () => undefined,
+    });
+
+    expect(questionSpokenAtMs).toHaveLength(1);
+    expect(questionSpokenAtMs[0]).toBeGreaterThanOrEqual(1300);
+  });
+
+  it('asks the recording question after 15000 ms at the latest and writes its event', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'refused', utterance: 'いいえ', atMs: 1500 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1600 },
+    ];
+    const clock = { nowMs: 1000 };
+    const observed = new Promise<'observing'>(() => undefined);
+    const questionSpokenAtMs: number[] = [];
+    const captionEvents: string[] = [];
+    session.onSpeak = (text) => {
+      if (text === RECORDING_CONSENT_QUESTION) {
+        questionSpokenAtMs.push(clock.nowMs);
+      }
+    };
+    const useCase = run(session, [], {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        clock.nowMs += milliseconds;
+      },
+      isStopped: () => false,
+      captions: [],
+    });
+
+    await useCase.requestRecordingConsent({
+      observed,
+      event: (message) => {
+        captionEvents.push(message);
+      },
+    });
+
+    expect(questionSpokenAtMs).toEqual([16000]);
+    expect(captionEvents).toEqual([
+      'Caption observation did not start within 15000 ms; asking the recording question without waiting.',
+    ]);
+  });
+
+  it('counts an acceptance as external when its caption arrives 1500 ms later', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1000 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1100 },
+    ];
+    const clock = { nowMs: 1000 };
+    const records: unknown[] = [];
+    const sink: { useCase: VoiceConsentSessionRunUseCase | null } = {
+      useCase: null,
+    };
+    let captionDelivered = false;
+    const useCase = run(session, records, {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        clock.nowMs += milliseconds;
+        if (!captionDelivered && clock.nowMs >= 2500) {
+          captionDelivered = true;
+          sink.useCase?.noteCaption({
+            timestamp: 't',
+            speaker: 'Guest Taro',
+            text: 'はい',
+          });
+        }
+      },
+      isStopped: () => clock.nowMs >= 4000,
+      captions: [],
+    });
+    sink.useCase = useCase;
+
+    await useCase.requestRecordingConsent();
+
+    const recorded = records as { participant: string | null }[];
+    expect(recorded.map((record) => record.participant)).toContain('external');
+  });
+
+  it('leaves an acceptance without a caption unidentified after 2000 ms and records no speaker', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1000 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 3100 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 3200 },
+    ];
+    const clock = { nowMs: 1000 };
+    const records: unknown[] = [];
+    const reAskSpokenAtMs: number[] = [];
+    session.onSpeak = (text) => {
+      if (text === REASK_TEXT) reAskSpokenAtMs.push(clock.nowMs);
+    };
+    const useCase = run(session, records, {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        clock.nowMs += milliseconds;
+      },
+      isStopped: () => false,
+      captions: [],
+    });
+
+    await useCase.requestRecordingConsent();
+
+    const recorded = records as {
+      participant: string | null;
+      speakerName: string | null;
+    }[];
+    expect(reAskSpokenAtMs).toEqual([3000]);
+    expect(
+      recorded.every(
+        (record) =>
+          record.participant !== 'external' && record.speakerName === null,
+      ),
+    ).toBe(true);
+  });
+
+  it('handles a refusal without waiting for captions', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'refused', utterance: 'いいえ', atMs: 1000 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1100 },
+    ];
+    const clock = { nowMs: 1000 };
+    const sleepsMs: number[] = [];
+    const useCase = run(session, [], {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        sleepsMs.push(milliseconds);
+        clock.nowMs += milliseconds;
+      },
+      isStopped: () => false,
+      captions: [],
+    });
+
+    await useCase.requestRecordingConsent();
+
+    expect(sleepsMs).toEqual([]);
+  });
+
+  it('handles an unclear reply followed by a refusal without waiting for captions', async () => {
+    const session = new FakeSession();
+    session.replies = [
+      { reply: 'unclear', utterance: 'うーん', atMs: 1000 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1100 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1200 },
+    ];
+    const clock = { nowMs: 1000 };
+    const sleepsMs: number[] = [];
+    const useCase = run(session, [], {
+      now: () => clock.nowMs,
+      sleep: async (milliseconds) => {
+        sleepsMs.push(milliseconds);
+        clock.nowMs += milliseconds;
+      },
+      isStopped: () => false,
+      captions: [],
+    });
+
+    await useCase.requestRecordingConsent();
+
+    expect(sleepsMs).toEqual([]);
+  });
+});

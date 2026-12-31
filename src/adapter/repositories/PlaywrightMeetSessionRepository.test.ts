@@ -1897,6 +1897,7 @@ describe('PlaywrightMeetSessionRepository session safeguards', () => {
       );
 
       await repository.enableJapaneseCaptions();
+      await repository.setCaptionLanguageJapanese();
 
       expect(state.captionSelected).toBe(expectedSelected);
       expect(
@@ -1931,6 +1932,7 @@ describe('PlaywrightMeetSessionRepository session safeguards', () => {
     );
 
     await repository.enableJapaneseCaptions();
+    await repository.setCaptionLanguageJapanese();
     await new Promise((resolve) => setTimeout(resolve, 70));
 
     expect(state.captionSelected).toBe(true);
@@ -1962,6 +1964,7 @@ describe('PlaywrightMeetSessionRepository session safeguards', () => {
     );
 
     await repository.enableJapaneseCaptions();
+    await repository.setCaptionLanguageJapanese();
 
     expect(state.captionSelected).toBe(false);
     expect(state.captionSelectionCheckedAt).toBeDefined();
@@ -2735,5 +2738,177 @@ describe('CDP tab launch and sign-in navigation contract', () => {
 
     expect(context.close).not.toHaveBeenCalled();
     connect.mockRestore();
+  });
+});
+
+type CaptionTogglePageOptions = {
+  toggleLabel: string | null;
+  regionVisibleInitially: boolean;
+  regionAppearsAfterClickMs: number | null;
+  regionAppearsAfterKeyMs: number | null;
+};
+
+class CaptionTogglePage {
+  readonly pressedKeys: string[] = [];
+  readonly clickedSelectors: string[] = [];
+  readonly waitForSelectors: string[] = [];
+  private regionVisible: boolean;
+
+  constructor(private readonly options: CaptionTogglePageOptions) {
+    this.regionVisible = options.regionVisibleInitially;
+  }
+
+  keyboard = {
+    press: async (key: string): Promise<void> => {
+      this.pressedKeys.push(key);
+      if (key === 'c') {
+        this.showRegionAfter(this.options.regionAppearsAfterKeyMs);
+      }
+    },
+  };
+
+  locator = (selector: string): CaptionToggleLocator =>
+    new CaptionToggleLocator(this, selector);
+
+  isVisible = (selector: string): boolean => {
+    if (selector.includes('aria-label="')) {
+      return this.regionVisible;
+    }
+    return (
+      this.options.toggleLabel !== null &&
+      selector.includes(`"${this.options.toggleLabel}"`)
+    );
+  };
+
+  click = (selector: string): void => {
+    this.clickedSelectors.push(selector);
+    this.showRegionAfter(this.options.regionAppearsAfterClickMs);
+  };
+
+  private showRegionAfter = (delayMs: number | null): void => {
+    if (delayMs === null) {
+      return;
+    }
+    setTimeout(() => {
+      this.regionVisible = true;
+    }, delayMs);
+  };
+}
+
+class CaptionToggleLocator {
+  constructor(
+    private readonly page: CaptionTogglePage,
+    private readonly selector: string,
+  ) {}
+
+  first = (): CaptionToggleLocator => this;
+
+  count = async (): Promise<number> =>
+    this.page.isVisible(this.selector) ? 1 : 0;
+
+  isVisible = async (): Promise<boolean> => this.page.isVisible(this.selector);
+
+  waitFor = async (): Promise<void> => {
+    this.page.waitForSelectors.push(this.selector);
+    if (!this.page.isVisible(this.selector)) {
+      throw new Error(`Not visible: ${this.selector}`);
+    }
+  };
+
+  click = async (): Promise<void> => {
+    if (!this.page.isVisible(this.selector)) {
+      throw new Error(`Not visible: ${this.selector}`);
+    }
+    this.page.click(this.selector);
+  };
+}
+
+describe('PlaywrightMeetSessionRepository caption enabling timing', () => {
+  it('does not wait for absent caption labels before using the keyboard shortcut', async () => {
+    const page = new CaptionTogglePage({
+      toggleLabel: null,
+      regionVisibleInitially: false,
+      regionAppearsAfterClickMs: null,
+      regionAppearsAfterKeyMs: 0,
+    });
+    const events: string[] = [];
+    const repository = createRepository(
+      page as unknown as FakePage,
+      { generate: () => '654321' },
+      {
+        writeLine: () => undefined,
+        event: (message) => events.push(message),
+      },
+    );
+
+    await repository.enableJapaneseCaptions();
+
+    expect(page.waitForSelectors).toEqual([]);
+    expect(page.pressedKeys).toEqual(['Escape', 'c']);
+    expect(events).toEqual(['Captions enabled via keyboard shortcut "c".']);
+  });
+
+  it('does not press c when a caption toggle makes the region appear', async () => {
+    const page = new CaptionTogglePage({
+      toggleLabel: 'Captions',
+      regionVisibleInitially: false,
+      regionAppearsAfterClickMs: 800,
+      regionAppearsAfterKeyMs: null,
+    });
+    const events: string[] = [];
+    const repository = createRepository(
+      page as unknown as FakePage,
+      { generate: () => '654321' },
+      {
+        writeLine: () => undefined,
+        event: (message) => events.push(message),
+      },
+    );
+
+    await repository.enableJapaneseCaptions();
+
+    expect(page.clickedSelectors).toHaveLength(1);
+    expect(page.pressedKeys).toEqual([]);
+    expect(events).toEqual(['Captions enabled via "Captions".']);
+  });
+
+  it('does not press c when the caption region is already present', async () => {
+    const page = new CaptionTogglePage({
+      toggleLabel: 'Captions',
+      regionVisibleInitially: true,
+      regionAppearsAfterClickMs: null,
+      regionAppearsAfterKeyMs: null,
+    });
+    const repository = createRepository(page as unknown as FakePage, {
+      generate: () => '654321',
+    });
+
+    await repository.enableJapaneseCaptions();
+
+    expect(page.pressedKeys).toEqual([]);
+    expect(page.clickedSelectors).toEqual([]);
+  });
+
+  it('reports the keyboard shortcut as enabled when the region appears 800 ms after c', async () => {
+    const page = new CaptionTogglePage({
+      toggleLabel: null,
+      regionVisibleInitially: false,
+      regionAppearsAfterClickMs: null,
+      regionAppearsAfterKeyMs: 800,
+    });
+    const events: string[] = [];
+    const repository = createRepository(
+      page as unknown as FakePage,
+      { generate: () => '654321' },
+      {
+        writeLine: () => undefined,
+        event: (message) => events.push(message),
+      },
+    );
+
+    await repository.enableJapaneseCaptions();
+
+    expect(page.pressedKeys).toEqual(['Escape', 'c']);
+    expect(events).toEqual(['Captions enabled via keyboard shortcut "c".']);
   });
 });
