@@ -395,6 +395,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       ) {
         this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
       }
+      this.updateExclusiveSpeechMute();
     }
     if (event.type === 'session.closed') {
       this.sessionEnded = true;
@@ -477,12 +478,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
           this.pendingSpeechTranscript === '' ||
             this.isTranscriptConsistentWith(this.pendingSpeechText ?? ''),
         );
-      else if (
-        this.speechAccepted &&
-        this.exclusiveSpeech &&
-        !this.isTranscriptConsistentWith(this.pendingSpeechText ?? '')
-      )
-        this.setOutputMuted(true);
+      this.updateExclusiveSpeechMute(true);
       if (
         heldByMute &&
         !this.outputSpeechMuted &&
@@ -567,12 +563,9 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         if (consistent) {
           if (started)
             this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
-          if (this.exclusiveSpeech && !this.outputSpeechActiveAtAcceptance)
-            this.setOutputMuted(false);
-        } else if (this.exclusiveSpeech) {
-          this.setOutputMuted(true);
         }
       }
+      this.updateExclusiveSpeechMute();
       if (this.botTranscriptBuffer === '') {
         this.outputSpeechStartedBeforeTranscript = this.outputSpeechActive;
         this.outputSpeechMuteUtterance = false;
@@ -762,6 +755,27 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       (normalizedExpected.startsWith(received) ||
         received.includes(normalizedExpected.slice(0, 4)))
     );
+  };
+
+  private updateExclusiveSpeechMute = (audioStarted = false): void => {
+    if (
+      !this.exclusiveSpeech ||
+      !this.speechAccepted ||
+      this.pendingSpeechText === null
+    )
+      return;
+    const received = this.pendingSpeechTranscript.replace(/[\p{P}\s]/gu, '');
+    const expected = this.pendingSpeechText.replace(/[\p{P}\s]/gu, '');
+    const consistent =
+      received !== '' &&
+      (expected.startsWith(received) ||
+        received.includes(expected.slice(0, 4)));
+    if (received === '') {
+      if (audioStarted && !this.outputSpeechActiveAtAcceptance)
+        this.setOutputMuted(false);
+      return;
+    }
+    this.setOutputMuted(!consistent || this.outputSpeechActiveAtAcceptance);
   };
 
   private releaseOutputSpeechFrame = (): void => {
