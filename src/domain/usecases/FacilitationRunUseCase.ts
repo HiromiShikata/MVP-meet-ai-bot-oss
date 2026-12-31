@@ -6,6 +6,7 @@ export const REPLY_QUIET_MS = 700;
 export const FACILITATION_TICK_MS = 200;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
+export const ANNOUNCEMENT_AFTER_BOT_VOICE_MS = 1000;
 
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
 const NEXT_ITEM_REFERENCE = '(?:次の(?:議題|話題|項目)|次へ|次に)';
@@ -63,6 +64,7 @@ export class FacilitationRunUseCase {
   private answerOwedSinceMs: number | null = null;
   private answerOwedAwaitsVoiceEnd = false;
   private botVoiceActive = false;
+  private botVoiceEndedAtMs: number | null = null;
   private queueWaitingSinceMs: number | null = null;
   private speaking = false;
   private stopped = false;
@@ -116,8 +118,9 @@ export class FacilitationRunUseCase {
     this.answerOwedSinceMs = null;
   };
 
-  onBotVoiceEnded = (): void => {
+  onBotVoiceEnded = (atMs: number): void => {
     this.botVoiceActive = false;
+    this.botVoiceEndedAtMs = atMs;
   };
 
   onUtterance = (utterance: string): void => {
@@ -257,6 +260,12 @@ export class FacilitationRunUseCase {
     if (this.speaking) return;
     if (this.botVoiceActive) return;
     if (line.waitsForOwedAnswer && this.isAnswerOwed(nowMs)) return;
+    if (
+      line.waitsForOwedAnswer &&
+      this.botVoiceEndedAtMs !== null &&
+      nowMs - this.botVoiceEndedAtMs < ANNOUNCEMENT_AFTER_BOT_VOICE_MS
+    )
+      return;
     const quietMs = line.waitsForOwedAnswer
       ? FACILITATION_QUIET_MS
       : REPLY_QUIET_MS;

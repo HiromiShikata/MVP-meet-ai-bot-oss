@@ -1,4 +1,5 @@
 import {
+  ANNOUNCEMENT_AFTER_BOT_VOICE_MS,
   FACILITATION_QUIET_MS,
   REPLY_QUIET_MS,
   FACILITATION_TICK_MS,
@@ -380,9 +381,22 @@ describe('FacilitationRunUseCase consent hold', () => {
     await useCase.tick(2000);
     expect(spoken).toEqual([]);
 
-    useCase.onBotVoiceEnded();
+    useCase.onBotVoiceEnded(2000);
     await useCase.tick(2000);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2000 + ANNOUNCEMENT_AFTER_BOT_VOICE_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2000 + ANNOUNCEMENT_AFTER_BOT_VOICE_MS);
     expect(spoken).toEqual(['closing']);
+  });
+
+  it('speaks an agenda hand-off right after the bot voice ends, without the announcement pause', async () => {
+    const { useCase, spoken } = build();
+    useCase.onBotVoiceStarted();
+    useCase.onBotVoiceEnded(2000);
+    useCase.onUtterance('次の議題へ');
+    await useCase.tick(2000);
+    expect(spoken).toEqual(['handoff-b']);
   });
 });
 
