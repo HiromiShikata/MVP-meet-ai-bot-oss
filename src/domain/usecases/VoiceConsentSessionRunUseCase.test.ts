@@ -176,6 +176,10 @@ describe('VoiceConsentSessionRunUseCase', () => {
       { reply: 'ok', utterance: '文字起こしはお願いします', atMs: 1300 },
     ];
     const useCase = run(session, [], {
+      captions: [
+        { speaker: 'Guest Taro', text: '録画は結構です' },
+        { speaker: 'Guest Taro', text: '文字起こしはお願いします' },
+      ],
       participantDirectory: {
         listOtherParticipantNames: async () => {
           participantDirectoryCallCount += 1;
@@ -544,12 +548,29 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
       { reply: 'unclear', utterance: 'ええと', atMs: 1100 },
       { reply: 'ok', utterance: 'はい', atMs: 1200 },
     ];
-    await run(session, [], {
+    let nowMs = 1000;
+    const useCase = run(session, [], {
+      now: () => nowMs,
+      captions: [],
       participantDirectory: {
         listOtherParticipantNames: async () => ['Guest Taro'],
         listActiveSpeakerNames: async () => [],
       },
-    }).requestRecordingConsent();
+    });
+    const nextReply = session.waitForConsentReply;
+    session.waitForConsentReply = async () => {
+      const reply = await nextReply();
+      if (reply !== null) {
+        nowMs = reply.atMs;
+        useCase.noteCaption({
+          timestamp: 't',
+          speaker: 'Guest Taro',
+          text: reply.utterance,
+        });
+      }
+      return reply;
+    };
+    await useCase.requestRecordingConsent();
     expect(session.spoken).toEqual([
       RECORDING_CONSENT_QUESTION,
       'すみません、もう一度お伺いしてもよろしいでしょうか？',
@@ -810,8 +831,12 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
     );
   });
 
-  it('uses the only other participant name when the answer has no caption', async () => {
+  it('does not judge the only other participant external when the answer has no caption', async () => {
     const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
+      { reply: 'ok', utterance: 'はい', atMs: 1300 },
+    ];
     const records: unknown[] = [];
     const useCase = run(session, records, {
       facilitator: internalFacilitator,
@@ -822,19 +847,22 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
       },
     });
 
-    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
-    expect(records).toEqual(
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(
+      'not-granted',
+    );
+    expect(records).not.toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          participant: 'external',
-          speakerName: 'Guest Taro',
-        }),
+        expect.objectContaining({ participant: 'external' }),
       ]),
     );
   });
 
-  it('uses the active-speaker decision when multiple participants have no matching caption text', async () => {
+  it('does not judge the active speaker external when no caption carries the answer', async () => {
     const session = new FakeSession();
+    session.replies = [
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
+      { reply: 'ok', utterance: 'はい', atMs: 1300 },
+    ];
     const records: unknown[] = [];
     const useCase = run(session, records, {
       facilitator: internalFacilitator,
@@ -845,13 +873,12 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
       },
     });
 
-    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
-    expect(records).toEqual(
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(
+      'not-granted',
+    );
+    expect(records).not.toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          participant: 'external',
-          speakerName: 'Guest Taro',
-        }),
+        expect.objectContaining({ participant: 'external' }),
       ]),
     );
   });
@@ -959,6 +986,11 @@ describe('VoiceConsentSessionRunUseCase timing and conversation log', () => {
     const session = new FakeSession();
     session.waitForConsentReply = async () => {
       nowMs = 1200;
+      useCase.noteCaption({
+        timestamp: 't',
+        speaker: 'Guest Taro',
+        text: 'はい',
+      });
       return { reply: 'ok', utterance: 'はい', atMs: nowMs };
     };
     const records: { recordedAtMs: number; state: { phase: string } }[] = [];
@@ -978,11 +1010,6 @@ describe('VoiceConsentSessionRunUseCase timing and conversation log', () => {
             throw new Error('timing test exceeded 1000 fake sleep calls');
           sleepCalls.push(milliseconds);
           nowMs += milliseconds;
-          useCase.noteCaption({
-            timestamp: 't',
-            speaker: 'Guest Taro',
-            text: 'はい',
-          });
         },
       },
     );
@@ -1728,7 +1755,11 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     async (configured, shown) => {
       for (const meeting of [
         { caption: shown },
-        { participants: ['Ichiro Midori', shown], active: [shown] },
+        {
+          participants: ['Ichiro Midori', shown],
+          active: [shown],
+          caption: shown,
+        },
       ]) {
         await expect(
           answerYes({
@@ -1755,6 +1786,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
           internal: ['Ichiro Midori', configured],
           participants: ['Ichiro Midori', shown],
           active: [shown],
+          caption: shown,
         },
       ]) {
         const result = await answerYes(meeting);
@@ -1810,15 +1842,6 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         internal: ['青山 花子'],
         participants: ['Hanako Aoyama'],
         caption: 'Hanako Aoyama',
-      },
-    ],
-    [
-      'the only unmatched person is the active speaker without a caption',
-      'Saburo Kaede',
-      {
-        external: ['Jiro Sakurai'],
-        participants: ['Hanako Aoyama', 'Saburo Kaede'],
-        active: ['Saburo Kaede'],
       },
     ],
     [
@@ -1930,6 +1953,38 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
 
   it.each<[string, Meeting]>([
     [
+      'the participant list holds only the external guest',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Jiro Sakurai'],
+      },
+    ],
+    [
+      'the external guest is the only active speaker',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        active: ['Jiro Sakurai'],
+      },
+    ],
+    [
+      'the answerer is absent from the participant list',
+      {
+        internal: ['Saburo Kaede'],
+        external: ['Jiro Sakurai'],
+        participants: ['Jiro Sakurai'],
+        active: ['Jiro Sakurai'],
+      },
+    ],
+  ])(
+    'does not judge an answer external without a caption when %s',
+    async (_situation, meeting) => {
+      expectNoRecording(await answerYes(meeting));
+    },
+  );
+
+  it.each<[string, Meeting]>([
+    [
       'an invited guest matches one of several external names',
       {
         external: ['櫻井 次郎', 'Jiro Sakurai', 'jiro.sakurai'],
@@ -1951,6 +2006,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         external: ['Jiro Sakurai'],
         participants: ['Jiro Sakurai', 'Saburo Kaede', 'Ken (Design)'],
         active: ['Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
       },
     ],
   ])('records when %s', async (_situation, meeting) => {
@@ -2031,6 +2087,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         external: [longName],
         participants: ['Hanako Aoyama', shown],
         active: [shown],
+        caption: shown,
       }),
     ).resolves.toEqual(recordedAsExternal);
 
@@ -2038,6 +2095,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       internal: [longName],
       participants: [shown, 'Jiro Sakurai'],
       active: [shown],
+      caption: shown,
     });
     expectNoRecording(internal);
     expect(internal.judgements).toContain('internal');
@@ -2051,6 +2109,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         external: [longName],
         participants: ['Hanako Aoyama', other],
         active: [other],
+        caption: other,
       }),
     );
   });
@@ -2061,6 +2120,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         external: ['Jiro Sakurai'],
         participants: ['Hanako Aoyama', longName, 'Jiro Sakurai'],
         active: ['Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
       }),
     ).resolves.toEqual(recordedAsExternal);
   });
