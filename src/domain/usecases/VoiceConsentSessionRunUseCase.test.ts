@@ -1662,6 +1662,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     participants?: string[];
     active?: string[];
     caption?: string;
+    captionText?: string;
   };
 
   const invitedGuests = (
@@ -1701,7 +1702,12 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       captions:
         meeting.caption === undefined
           ? []
-          : [{ speaker: meeting.caption, text: 'はい' }],
+          : [
+              {
+                speaker: meeting.caption,
+                text: meeting.captionText ?? 'はい',
+              },
+            ],
       participantDirectory:
         participants === undefined
           ? null
@@ -1943,6 +1949,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         guests: invitedGuests(2),
         participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Saburo Kaede'],
         active: ['Saburo Kaede'],
+        caption: 'Saburo Kaede',
       },
     ],
     [
@@ -1951,6 +1958,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         guests: invitedGuests(3),
         participants: ['Hanako Aoyama', 'Jiro Sakurai'],
         active: ['Jiro Sakurai'],
+        caption: 'Jiro Sakurai',
       },
     ],
     [
@@ -2197,6 +2205,102 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     ).resolves.toEqual(recordedAsExternal);
   });
 
+  const guestsAndOneActiveOutsider: Meeting = {
+    internal: ['Saburo Kaede'],
+    guests: invitedGuests(1),
+    participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+    active: ['Jiro Sakurai'],
+  };
+
+  it.each<[string, Meeting]>([
+    ['no caption carries the answer', guestsAndOneActiveOutsider],
+    [
+      'the only caption naming the outsider carries other words',
+      {
+        ...guestsAndOneActiveOutsider,
+        caption: 'Jiro Sakurai',
+        captionText: 'よろしくお願いします',
+      },
+    ],
+    [
+      'the caption carrying the answer names an internal guest',
+      { ...guestsAndOneActiveOutsider, caption: 'Hanako Aoyama' },
+    ],
+    [
+      'no caption carries the answer and two outsiders are allowed',
+      {
+        ...guestsAndOneActiveOutsider,
+        guests: invitedGuests(2),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai', 'Shiro Tsubaki'],
+      },
+    ],
+  ])(
+    'does not judge the active outsider by the participant count when %s',
+    async (_situation, meeting) => {
+      expectNoRecording(await answerYes(meeting));
+      await expect(
+        answerYes({
+          ...meeting,
+          caption: 'Jiro Sakurai',
+          captionText: 'はい',
+        }),
+      ).resolves.toEqual(recordedAsExternal);
+    },
+  );
+
+  const sharedShortTokens = Array.from({ length: 27 }, (_, index) =>
+    'a'.repeat(6 * ((index % 6) + 1)),
+  );
+  const markerPositions = Array.from({ length: 6 }, (_, first) =>
+    Array.from({ length: 6 - first }, (_, second) =>
+      Array.from({ length: 6 - first - second }, (_, third) => [
+        first,
+        first + second,
+        first + second + third,
+      ]),
+    ).flat(),
+  ).flat();
+  const lettersSharingNames = markerPositions.map((positions, nameIndex) => {
+    const markers = positions.map(
+      (position) => `${'a'.repeat(position)}b${'a'.repeat(6 - position)}`,
+    );
+    const offset = nameIndex % sharedShortTokens.length;
+    const tokens = [
+      ...sharedShortTokens.slice(offset),
+      ...sharedShortTokens.slice(0, offset),
+    ];
+    return [
+      ...tokens.slice(0, 2),
+      markers[0],
+      ...tokens.slice(2, 3),
+      markers[1],
+      ...tokens.slice(3, 4),
+      markers[2],
+      ...tokens.slice(4),
+    ].join(' ');
+  });
+
+  it('judges a meeting of 30 long names sharing the same letters in the usual time', async () => {
+    const present = lettersSharingNames.slice(0, 30);
+    const unshownNames = lettersSharingNames.slice(30);
+    const guests = present
+      .slice(0, 20)
+      .map((shown, index) => [unshownNames[index], shown]);
+    const outsider = present[29];
+    const startedAtMs = performance.now();
+
+    const result = await answerYes({
+      internal: ['Saburo Kaede'],
+      guests: invitedGuests(10, guests),
+      participants: present,
+      active: [outsider],
+      caption: outsider,
+    });
+
+    expect(performance.now() - startedAtMs).toBeLessThan(2000);
+    expect(result).toEqual(recordedAsExternal);
+  });
+
   it.each([
     ['in another order', reorderedLongName],
     ['in another order without spaces', reorderedLongName.replaceAll(' ', '')],
@@ -2241,7 +2345,10 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
 
   it.each<[string, Meeting]>([
     ['an external guest named in the config', { external: ['Jiro Sakurai'] }],
-    ['an outsider within the guest count', { guests: invitedGuests(2) }],
+    [
+      'an outsider within the guest count',
+      { guests: invitedGuests(2), caption: 'Jiro Sakurai' },
+    ],
   ])(
     'records %s while a participant has a 30-word display name',
     async (_who, meeting) => {
