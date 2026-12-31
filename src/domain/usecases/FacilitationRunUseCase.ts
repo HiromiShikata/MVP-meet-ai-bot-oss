@@ -8,8 +8,13 @@ export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
-const AGENDA_MOVE_PATTERN =
-  /次へ(?:[、。！？!?]|$|お願い|進|移)|次に(?:進|移)|次の(?:議題|話題|項目)(?:(?:に|へ)(?:進|移|入|行|し)|(?:へ)(?:[、。！？!?]|$)|(?:、|を)?\s*お願い|(?:、|を)?\s*(?:いき|行き|始め|進め)ましょう|(?:を)?\s*進めてください)/u;
+const NEXT_ITEM_REFERENCE = '(?:次の(?:議題|話題|項目)|次へ|次に)';
+const HAND_OFF_REQUEST =
+  '(?:お願い(?:します)?|進んで(?:ください)?|お進みください|移って(?:ください|もらって)|進みましょうか?|進めてください|進めましょうか?|移りましょうか?|始めましょうか?|いきましょうか?|行きましょうか?|しましょうか?)';
+const AGENDA_MOVE_PATTERN = new RegExp(
+  `(?:${NEXT_ITEM_REFERENCE}(?:[にへを])?[、\\s]*${HAND_OFF_REQUEST}|(?:次へ|次の(?:議題|話題|項目)へ)(?=$|[、。！？!?]))`,
+  'u',
+);
 
 export const isAgendaHandOffRequest = (utterance: string): boolean =>
   AGENDA_MOVE_PATTERN.test(utterance);
