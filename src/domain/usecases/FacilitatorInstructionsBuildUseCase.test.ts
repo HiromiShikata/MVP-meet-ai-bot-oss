@@ -107,12 +107,9 @@ describe('buildFacilitatorInstructions', () => {
       'overlapping current-agenda questions',
       '「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。',
     ],
-  ])(
-    'states the agenda-question precedence for %s',
-    (_label, expectedRule) => {
-      expect(buildFacilitatorInstructions(config)).toContain(expectedRule);
-    },
-  );
+  ])('states the agenda-question precedence for %s', (_label, expectedRule) => {
+    expect(buildFacilitatorInstructions(config)).toContain(expectedRule);
+  });
 
   it('includes the configured meeting times, complete agenda, and current first item', () => {
     const configured = {
