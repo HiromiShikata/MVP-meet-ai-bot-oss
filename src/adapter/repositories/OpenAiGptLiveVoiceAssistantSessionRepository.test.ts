@@ -579,6 +579,28 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
     }
   });
 
+  it('uses transcript received before acceptance to start exclusive speech', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      void repository.speak('承知いたしました。');
+      transport.handler?.({
+        type: 'session.output_transcript.delta',
+        delta: '承知いたしました。',
+      });
+
+      expect(transport.mutedStates).toEqual([true]);
+      acceptLastSpeech(transport);
+
+      expect(transport.mutedStates).toEqual([true, false]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps model-owned words muted when local speech starts after acceptance', async () => {
     jest.useFakeTimers();
     try {
@@ -756,12 +778,27 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       transport.handler?.({ type: 'local.output_speech.stopped' });
       await jest.advanceTimersByTimeAsync(1500);
       await speaking;
-      expect(speeches.filter((speech) => speech.instructed !== true)).toEqual([
+      const voiceEvents = speeches.filter(
+        (speech) => speech.instructed !== true && speech.text === '',
+      );
+      const voiceStarts = voiceEvents.filter(
+        (speech) => speech.completed === false,
+      );
+      const voiceStops = voiceEvents.filter(
+        (speech) => speech.completed === true,
+      );
+      expect(voiceStarts).toEqual([
         expect.objectContaining({
           speakerRole: 'bot',
-          text: '',
           startedAtMs,
           completed: false,
+        }),
+      ]);
+      expect(voiceStops).toEqual([
+        expect.objectContaining({
+          speakerRole: 'bot',
+          speechId: voiceStarts[0].speechId,
+          completed: true,
         }),
       ]);
     } finally {
