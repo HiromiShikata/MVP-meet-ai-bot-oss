@@ -248,23 +248,42 @@ describe('instructed speech opening', () => {
     );
   });
 
-  it('replays the accepted instruction after the old voice stops at the recorded order', async () => {
-    const transport = new FakeTransport();
-    const repository = buildRepository(transport);
-    await repository.open({ instructions: 'listen' });
-    repository.beginExclusiveSpeech();
-    transport.handler?.({ type: 'local.output_speech.started' });
-    const speaking = repository.speak('録画と文字起こしを開始します。');
-    acceptInstruction(transport);
-    transport.handler?.({ type: 'local.output_speech.stopped' });
-    transport.handler?.({ type: 'local.output_speech.started' });
-    transport.handler?.({
-      type: 'session.output_transcript.delta',
-      delta: '録画と文字起こしを開始します。',
-    });
-    expect(transport.mutedStates).toContain(false);
-    transport.handler?.({ type: 'local.output_speech.stopped' });
-    await jest.advanceTimersByTimeAsync(1500);
-    await speaking;
-  });
+  it.each([
+    ['before acceptance', false],
+    ['after acceptance while the old voice sounds', true],
+  ])(
+    'replays the accepted instruction after the old voice stops at the recorded order (%s)',
+    async (_transcriptOrder, transcriptAfterAcceptance) => {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      repository.beginExclusiveSpeech();
+      transport.handler?.({ type: 'local.output_speech.started' });
+      let resolved = false;
+      void repository
+        .speak('ありがとうございます。では開始させていただきます。')
+        .then(() => {
+          resolved = true;
+        });
+      if (!transcriptAfterAcceptance) {
+        transport.handler?.({
+          type: 'session.output_transcript.delta',
+          delta: 'ありがとうございます',
+        });
+      }
+      acceptInstruction(transport);
+      if (transcriptAfterAcceptance) {
+        transport.handler?.({
+          type: 'session.output_transcript.delta',
+          delta: 'ありがとうございます',
+        });
+      }
+      await jest.advanceTimersByTimeAsync(52);
+      transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(2);
+      transport.handler?.({ type: 'local.output_speech.started' });
+      expect(transport.mutedStates.at(-1)).toBe(false);
+      expect(resolved).toBe(false);
+    },
+  );
 });
