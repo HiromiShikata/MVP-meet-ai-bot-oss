@@ -54,9 +54,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
     jest.useFakeTimers();
     try {
       const transport = new TransportFake();
-      const fetch = jest.fn(
-        async (_url: RequestInfo | URL, _init?: RequestInit) => response(),
-      );
+      const fetch = jest.fn(async () => response());
       const repository = new OpenAiGptLiveVoiceAssistantSessionRepository({
         fetch,
         readApiKey: () => 'test-key',

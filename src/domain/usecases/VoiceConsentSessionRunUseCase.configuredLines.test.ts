@@ -15,11 +15,13 @@ class ConfiguredLinesSession implements VoiceAssistantSessionRepository {
   opened: { instructions: string; voice?: string }[] = [];
   spoken: string[] = [];
   replies: (VoiceConsentReplyEvent | null)[] = [];
+  emptyReplyCount = 0;
   listener: ((event: VoiceUtterance) => void) | null = null;
   speak = async (
     text: string,
-    _delivery?: VoiceSpeechDelivery,
+    delivery?: VoiceSpeechDelivery,
   ): Promise<void> => {
+    void delivery;
     this.spoken.push(text);
   };
   open = async (input: {
@@ -34,8 +36,15 @@ class ConfiguredLinesSession implements VoiceAssistantSessionRepository {
     this.listener = handler;
   };
   listenForSpeechActivity = (): void => undefined;
-  waitForConsentReply = async (): Promise<VoiceConsentReplyEvent | null> =>
-    this.replies.shift() ?? null;
+  waitForConsentReply = async (
+    timeoutMs: number,
+  ): Promise<VoiceConsentReplyEvent | null> => {
+    void timeoutMs;
+    const reply = this.replies.shift() ?? null;
+    if (reply === null && ++this.emptyReplyCount > 1000)
+      throw new Error('waited for a consent reply that never comes');
+    return reply;
+  };
   billedSeconds = (): number => 0;
   close = async (): Promise<void> => undefined;
 }
@@ -51,7 +60,7 @@ const config: FacilitatorConfig = {
   timeAnnouncementMinutesBeforeEnd: [10, 5],
   botSpeakerName: 'Facilitator',
   internalSpeakerNames: ['Example Host'],
-  externalSpeakerNames: ['Example Guest'],
+  externalSpeakerNames: ['Guest Taro'],
   voice: 'cedar',
   spokenLines: {
     consentBoth: 'configured recording question',
@@ -70,17 +79,50 @@ const build = (
     ConstructorParameters<typeof VoiceConsentSessionRunUseCase>[0]
   > = {},
 ) =>
-  new VoiceConsentSessionRunUseCase({
-    session,
-    consentRecordRepository: { append: async () => undefined },
-    costLimitUsd: 10,
-    now: () => 1_000,
-    sleep: async () => undefined,
-    isStopped: () => false,
-    log: () => undefined,
-    facilitator: config,
-    ...overrides,
-  });
+  (() => {
+    let nowMs = 1_000;
+    let sleepCallCount = 0;
+    const captions = session.replies
+      .filter((reply): reply is VoiceConsentReplyEvent => reply !== null)
+      .map(({ utterance }) => ({
+        timestamp: 't',
+        speaker: 'Guest Taro',
+        text: utterance,
+      }));
+    const useCase = new VoiceConsentSessionRunUseCase({
+      session,
+      consentRecordRepository: { append: async () => undefined },
+      costLimitUsd: 10,
+      now: () => nowMs,
+      sleep: async (milliseconds) => {
+        sleepCallCount += 1;
+        nowMs += milliseconds;
+      },
+      isStopped: () => sleepCallCount > 0,
+      log: () => undefined,
+      facilitator: config,
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest Taro'],
+        listActiveSpeakerNames: async () => ['Guest Taro'],
+      },
+      ...overrides,
+    });
+    for (const caption of captions) useCase.noteCaption(caption);
+    const waitForConsentReply = session.waitForConsentReply;
+    session.waitForConsentReply = async (timeoutMs) => {
+      const reply = await waitForConsentReply.call(session, timeoutMs);
+      if (reply !== null) {
+        nowMs = Math.max(nowMs, reply.atMs);
+        useCase.noteCaption({
+          timestamp: 't',
+          speaker: 'Guest Taro',
+          text: reply.utterance,
+        });
+      }
+      return reply;
+    };
+    return useCase;
+  })();
 
 describe('VoiceConsentSessionRunUseCase configured lines', () => {
   it('passes the configured voice on open and speaks configured consent outcomes', async () => {
@@ -143,10 +185,13 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     unclearSession.replies = [
       { reply: 'unclear', utterance: 'ええと', atMs: 1_001 },
       { reply: 'unclear', utterance: 'わからない', atMs: 1_002 },
+      { reply: 'refused', utterance: '結構です', atMs: 1_003 },
     ];
-    await expect(build(unclearSession).requestRecordingConsent()).resolves.toBe(
-      'not-granted',
-    );
+    await expect(
+      build(unclearSession, {
+        isStopped: () => false,
+      }).requestRecordingConsent(),
+    ).resolves.toBe('not-granted');
     expect(unclearSession.spoken).toEqual([
       'configured recording question',
       'configured not heard',
@@ -178,6 +223,7 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
         { reply: 'ok', utterance: nextReply, atMs: 1_002 },
       ];
       const useCase = build(session, {
+        isStopped: () => false,
         facilitator: { ...config, spokenLines: { consentBoth: question } },
       });
 
@@ -213,7 +259,10 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
       },
     };
     await expect(
-      build(delayedFailure, { recorder }).requestRecordingConsent(),
+      build(delayedFailure, {
+        recorder,
+        isStopped: () => false,
+      }).requestRecordingConsent(),
     ).resolves.toBe('transcription-only');
     expect(delayedFailure.spoken).toContain(
       '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',

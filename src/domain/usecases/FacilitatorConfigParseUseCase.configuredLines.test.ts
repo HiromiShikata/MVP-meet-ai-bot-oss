@@ -112,7 +112,7 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
   it.each([
     ['unsupported voice', 'ExampleVoice'],
     ['non-string voice', 42],
-  ])('rejects %s with the value named', (_label, voice) => {
+  ])('rejects %s with the value named', (...[, voice]) => {
     expect(() => parse({ ...baseConfig, voice })).toThrow(
       `Facilitator config field "voice" has an unsupported voice name: ${voice}`,
     );
@@ -125,7 +125,7 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
     ['non-string scene key', [{ sceneKey: 3, text: 'line' }]],
     ['missing text', [{ sceneKey: 'consentBoth' }]],
     ['non-string text', [{ sceneKey: 'consentBoth', text: 3 }]],
-  ])('rejects %s with an error naming lines', (_label, lines) => {
+  ])('rejects %s with an error naming lines', (...[, lines]) => {
     expect(() => parse({ ...baseConfig, lines })).toThrow('lines');
   });
 });

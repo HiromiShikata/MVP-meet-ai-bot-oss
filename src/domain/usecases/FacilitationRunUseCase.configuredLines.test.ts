@@ -30,15 +30,16 @@ const runAt = async (config: FacilitatorConfig, nowMs: number) => {
 
 describe('FacilitationRunUseCase configured time lines', () => {
   it.each([
-    [10, 'configured ten-minute announcement'],
-    [5, 'configured five-minute announcement'],
+    [10, ['configured ten-minute announcement']],
+    [5, ['configured five-minute announcement']],
   ])(
     'speaks the configured line at %s minutes remaining',
-    async (minutes, text) => {
+    async (minutes, texts) => {
       await expect(
         runAt(
           {
             ...baseConfig,
+            timeAnnouncementMinutesBeforeEnd: [minutes],
             spokenLines: {
               timeRemaining: 'configured ten-minute announcement',
               wrapUp: 'configured five-minute announcement',
@@ -46,7 +47,7 @@ describe('FacilitationRunUseCase configured time lines', () => {
           },
           (30 - minutes) * 60_000,
         ),
-      ).resolves.toEqual([text]);
+      ).resolves.toEqual(texts);
     },
   );
 
@@ -60,6 +61,7 @@ describe('FacilitationRunUseCase configured time lines', () => {
         runAt(
           {
             ...baseConfig,
+            timeAnnouncementMinutesBeforeEnd: [minutes],
             spokenLines: minutes === 10 ? { timeRemaining: '   ' } : {},
           },
           (30 - minutes) * 60_000,
