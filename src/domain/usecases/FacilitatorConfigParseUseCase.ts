@@ -8,6 +8,7 @@ import { BotImageFileRepository } from './adapter-interfaces/BotImageFileReposit
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
 
 const FACILITATOR_LINE_SCENE_KEYS: readonly FacilitatorLineSceneKey[] = [
+  'selfIntroduction',
   'consentBoth',
   'consentTranscriptOnly',
   'grantedBoth',
@@ -16,8 +17,11 @@ const FACILITATOR_LINE_SCENE_KEYS: readonly FacilitatorLineSceneKey[] = [
   'notHeard',
   'stopRequested',
   'askedIfRobot',
+  'joinedLate',
+  'agendaConfirmation',
   'timeRemaining',
   'wrapUp',
+  'closing',
 ];
 
 const requireNonEmptyString = (
@@ -170,10 +174,22 @@ const parseSpokenLines = (
         `Facilitator config lines[${index}] must have string sceneKey and text`,
       );
     if (
-      FACILITATOR_LINE_SCENE_KEYS.includes(
+      !FACILITATOR_LINE_SCENE_KEYS.includes(
         line.sceneKey as FacilitatorLineSceneKey,
-      ) &&
-      line.text.trim() !== ''
+      )
+    ) {
+      throw new Error(
+        `Facilitator config field "lines" has an unsupported scene key: ${line.sceneKey}`,
+      );
+    }
+    if (
+      line.text.trim() !== '' &&
+      ![
+        'selfIntroduction',
+        'agendaConfirmation',
+        'closing',
+        'joinedLate',
+      ].includes(line.sceneKey)
     ) {
       spokenLines[line.sceneKey as FacilitatorLineSceneKey] = line.text;
     }

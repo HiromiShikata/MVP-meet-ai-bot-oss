@@ -6,6 +6,7 @@ export type FacilitatorAgendaItem = {
 };
 
 export type FacilitatorLineSceneKey =
+  | 'selfIntroduction'
   | 'consentBoth'
   | 'consentTranscriptOnly'
   | 'grantedBoth'
@@ -14,8 +15,11 @@ export type FacilitatorLineSceneKey =
   | 'notHeard'
   | 'stopRequested'
   | 'askedIfRobot'
+  | 'joinedLate'
+  | 'agendaConfirmation'
   | 'timeRemaining'
-  | 'wrapUp';
+  | 'wrapUp'
+  | 'closing';
 
 export type FacilitatorConfig = {
   facilitatorName: string;

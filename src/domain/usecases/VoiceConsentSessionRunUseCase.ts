@@ -421,20 +421,15 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             'すみません、もう一度お伺いしてもよろしいでしょうか？',
           ),
         );
-        const isRefusal =
-          reply.reply === 'refused' || classifiedAnswer.recording === 'refused';
-        const isPartialQuestionEcho =
-          normalizedReply.length >= 8 &&
-          [normalizedQuestion, normalizedNotHeard].some((candidate) =>
-            candidate.includes(normalizedReply),
-          );
         if (
           normalizedReply === normalizedQuestion ||
-          normalizedReply === normalizedNotHeard ||
-          (isPartialQuestionEcho && !isRefusal)
+          normalizedReply === normalizedNotHeard
         )
           continue;
-        if (isRefusal) {
+        if (
+          reply.reply === 'refused' ||
+          classifiedAnswer.recording === 'refused'
+        ) {
           event = {
             kind: 'reply',
             reply: 'refused',
@@ -458,13 +453,20 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           return 'refused';
         }
         answer = await this.attributeAnswer(reply, askedAtMs);
+        const consentReply = this.consentReplyOf(
+          reply.utterance,
+          question,
+          answer.participant,
+        );
         event = {
           kind: 'reply',
-          reply: this.consentReplyOf(
-            reply.utterance,
-            question,
-            answer.participant,
-          ),
+          reply:
+            reply.reply === 'ok' &&
+            classifiedAnswer.recording === 'unclear' &&
+            classifiedAnswer.transcription === 'unclear' &&
+            answer.participant === 'external'
+              ? 'ok'
+              : consentReply,
           utterance: reply.utterance,
           atMs: reply.atMs,
         };
