@@ -119,50 +119,6 @@ const parseNameList = (
   });
 };
 
-const parseOptionalNonNegativeInteger = (
-  record: Record<string, unknown>,
-  key: string,
-): number | null => {
-  if (record[key] === undefined) return null;
-  if (
-    typeof record[key] !== 'number' ||
-    !Number.isInteger(record[key]) ||
-    record[key] < 0
-  ) {
-    throw new Error(
-      `Facilitator config field "${key}" must be a non-negative integer`,
-    );
-  }
-  return record[key];
-};
-
-const parseOptionalInternalGuestNames = (
-  record: Record<string, unknown>,
-): string[][] | null => {
-  const value = record.internalGuestNames;
-  if (value === undefined) return null;
-  if (!Array.isArray(value)) {
-    throw new Error(
-      'Facilitator config field "internalGuestNames" must be an array',
-    );
-  }
-  return value.map((guestNames, guestIndex) => {
-    if (!Array.isArray(guestNames)) {
-      throw new Error(
-        `Facilitator config field "internalGuestNames" guest ${guestIndex} must be an array`,
-      );
-    }
-    return guestNames.map((name, nameIndex) => {
-      if (typeof name !== 'string' || name.trim() === '') {
-        throw new Error(
-          `Facilitator config field "internalGuestNames" guest ${guestIndex} name ${nameIndex} must be a non-empty string`,
-        );
-      }
-      return name;
-    });
-  });
-};
-
 export const parseFacilitatorConfig = (
   raw: unknown,
   botImageFileRepository: BotImageFileRepository,
@@ -198,11 +154,6 @@ export const parseFacilitatorConfig = (
       'Facilitator config meetingEndAt must be after meetingStartAt',
     );
   }
-  const externalGuestCount = parseOptionalNonNegativeInteger(
-    record,
-    'externalGuestCount',
-  );
-  const internalGuestNames = parseOptionalInternalGuestNames(record);
   return {
     facilitatorName: requireNonEmptyString(record, 'facilitatorName'),
     companyName: requireNonEmptyString(record, 'companyName'),
@@ -226,8 +177,6 @@ export const parseFacilitatorConfig = (
       record,
       'externalSpeakerNames',
     ),
-    ...(externalGuestCount === null ? {} : { externalGuestCount }),
-    ...(internalGuestNames === null ? {} : { internalGuestNames }),
     ...(botImagePath === undefined
       ? {}
       : { botImagePath: botImagePath as string }),

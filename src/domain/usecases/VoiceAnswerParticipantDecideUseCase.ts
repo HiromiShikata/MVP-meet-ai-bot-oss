@@ -123,59 +123,6 @@ class NameMatchCache {
 export const namesMatch = (left: string, right: string): boolean =>
   new NameMatchCache().match(left, right);
 
-const internalGuestNamesMatchDifferentParticipants = (
-  internalGuestNames: string[][],
-  participantNames: string[],
-  namesMatchInDecision: NameMatchCache,
-): boolean => {
-  if (internalGuestNames.length === 0) return false;
-  const availableParticipants = participantNames;
-  const participantForGuest = new Array<number>(
-    availableParticipants.length,
-  ).fill(-1);
-
-  const assignGuest = (guestIndex: number, visited: boolean[]): boolean => {
-    for (
-      let participantIndex = 0;
-      participantIndex < availableParticipants.length;
-      participantIndex += 1
-    ) {
-      if (
-        visited[participantIndex] ||
-        !internalGuestNames[guestIndex].some((guestName) =>
-          namesMatchInDecision.match(
-            guestName,
-            availableParticipants[participantIndex],
-          ),
-        )
-      )
-        continue;
-      visited[participantIndex] = true;
-      const assignedGuest = participantForGuest[participantIndex];
-      if (assignedGuest === -1 || assignGuest(assignedGuest, visited)) {
-        participantForGuest[participantIndex] = guestIndex;
-        return true;
-      }
-    }
-    return false;
-  };
-
-  for (
-    let guestIndex = 0;
-    guestIndex < internalGuestNames.length;
-    guestIndex += 1
-  ) {
-    if (
-      !assignGuest(
-        guestIndex,
-        new Array(availableParticipants.length).fill(false),
-      )
-    )
-      return false;
-  }
-  return true;
-};
-
 const CAPTION_TWIN_WINDOW_MS = 2000;
 
 const hasSpeakerName = (speaker: string | null): speaker is string =>
@@ -228,53 +175,18 @@ export const decideAnswerParticipant = (input: {
   speakerName: string | null;
   internalSpeakerNames: string[];
   externalSpeakerNames: string[];
-  otherParticipantNames?: string[];
-  externalGuestCount?: number;
-  internalGuestNames?: string[][];
 }): VoiceAnswerParticipant => {
   const namesMatchInDecision = new NameMatchCache();
   if (input.speakerName === null || normalizeForMatch(input.speakerName) === '')
     return 'unidentified';
-  const canJudgeExternal =
-    input.externalGuestCount !== undefined &&
-    input.internalGuestNames !== undefined;
-  const internalNames = [
-    ...input.internalSpeakerNames,
-    ...(input.internalGuestNames?.flat() ?? []),
-  ];
-  const isInternal = internalNames.some((name) =>
+  const isInternal = input.internalSpeakerNames.some((name) =>
     namesMatchInDecision.match(name, input.speakerName as string),
   );
-  const isExternal =
-    canJudgeExternal &&
-    input.externalSpeakerNames.some((name) =>
-      namesMatchInDecision.match(name, input.speakerName as string),
-    );
+  const isExternal = input.externalSpeakerNames.some((name) =>
+    namesMatchInDecision.match(name, input.speakerName as string),
+  );
   if (isExternal && !isInternal) return 'external';
   if (isInternal && !isExternal) return 'internal';
-  if (
-    !isInternal &&
-    input.internalGuestNames !== undefined &&
-    input.externalGuestCount !== undefined &&
-    input.otherParticipantNames !== undefined
-  ) {
-    const externalParticipantCount = input.otherParticipantNames.filter(
-      (name) =>
-        !internalNames.some((internalName) =>
-          namesMatchInDecision.match(name, internalName),
-        ),
-    ).length;
-    if (
-      internalGuestNamesMatchDifferentParticipants(
-        input.internalGuestNames,
-        input.otherParticipantNames,
-        namesMatchInDecision,
-      ) &&
-      externalParticipantCount >= 1 &&
-      externalParticipantCount <= input.externalGuestCount
-    )
-      return 'external';
-  }
   return 'unidentified';
 };
 
@@ -286,9 +198,6 @@ export class VoiceAnswerParticipantDecideUseCase {
     toMs: number;
     internalSpeakerNames: string[];
     externalSpeakerNames: string[];
-    otherParticipantNames?: string[];
-    externalGuestCount?: number;
-    internalGuestNames?: string[][];
   }): VoiceAnswerParticipantDecision => {
     const unidentified: VoiceAnswerParticipantDecision = {
       participant: 'unidentified',
@@ -336,9 +245,6 @@ export class VoiceAnswerParticipantDecideUseCase {
       speakerName,
       internalSpeakerNames: input.internalSpeakerNames,
       externalSpeakerNames: input.externalSpeakerNames,
-      otherParticipantNames: input.otherParticipantNames,
-      externalGuestCount: input.externalGuestCount,
-      internalGuestNames: input.internalGuestNames,
     });
     if (participant === 'unidentified') return unidentified;
     return {

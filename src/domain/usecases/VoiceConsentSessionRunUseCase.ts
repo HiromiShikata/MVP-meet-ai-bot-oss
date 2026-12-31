@@ -433,11 +433,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       activeSpeakerNames,
       captionSpeakerName,
     });
-    const participantContext = {
-      otherParticipantNames: participantNames,
-      externalGuestCount: this.options.facilitator?.externalGuestCount,
-      internalGuestNames: this.options.facilitator?.internalGuestNames,
-    };
     let decision = this.participantDecider.run({
       utterance: reply.utterance,
       captionRows: this.captionRows,
@@ -445,15 +440,12 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       toMs: reply.atMs,
       internalSpeakerNames: this.internalSpeakerNames(),
       externalSpeakerNames: this.externalSpeakerNames(),
-      ...participantContext,
     });
     if (decidedSpeakerName !== null) {
       const participant = decideAnswerParticipant({
         speakerName: decidedSpeakerName,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
-        externalGuestCount: participantContext.externalGuestCount,
-        internalGuestNames: participantContext.internalGuestNames,
       });
       if (participant !== 'unidentified') {
         decision = {
@@ -479,7 +471,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         toMs: reply.atMs + elapsedMs,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
-        ...participantContext,
       });
     }
     this.options.log(

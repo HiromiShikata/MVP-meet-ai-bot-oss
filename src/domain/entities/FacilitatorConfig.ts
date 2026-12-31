@@ -15,7 +15,5 @@ export type FacilitatorConfig = {
   botSpeakerName: string;
   internalSpeakerNames: string[];
   externalSpeakerNames: string[];
-  externalGuestCount?: number;
-  internalGuestNames?: string[][];
   botImagePath?: string;
 };
