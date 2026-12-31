@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
+import { isAgendaHandOffRequest } from '../../domain/usecases/FacilitationRunUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
@@ -448,7 +449,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       const mutedBeforeStart = this.outputSpeechMuted;
       if (this.botTranscriptBuffer === '')
         this.outputSpeechStartedBeforeTranscript = true;
-      if (this.speechAccepted && !this.speechStarted) this.markSpeechStarted();
+      if (this.speechAccepted && !this.speechStarted)
+        this.markSpeechStarted(true);
       if (
         mutedBeforeStart ||
         this.outputSpeechMuted ||
@@ -523,7 +525,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
           firstFour !== '' &&
           received.startsWith(firstFour)
         )
-          this.markSpeechStarted();
+          this.markSpeechStarted(!this.outputSpeechActiveAtAcceptance);
       }
       if (this.botTranscriptBuffer === '') {
         this.outputSpeechStartedBeforeTranscript = this.outputSpeechActive;
@@ -635,7 +637,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     void this.startNextSpeech();
   };
 
-  private markSpeechStarted = (): void => {
+  private markSpeechStarted = (allowOutputUnmute: boolean): void => {
     if (!this.speechAccepted || this.speechStarted) return;
     this.speechStarted = true;
     if (this.speechCompletionTimer !== null)
@@ -646,7 +648,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.finishSpeechCompletion();
       }
     }, SPEECH_END_TIMEOUT_MS);
-    if (this.exclusiveSpeech && !this.outputSpeechActiveAtAcceptance) {
+    if (this.exclusiveSpeech && allowOutputUnmute) {
       this.outputSpeechMuted = false;
       this.options.transport.setOutputMuted(false);
     }
@@ -696,7 +698,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         classifiedAnswer.transcription === 'ok') ||
       (classifiedAnswer.recording === 'refused' &&
         classifiedAnswer.transcription === 'refused') ||
-      /次の議題|次に進|次へ|次の話題|次の項目/.test(this.transcriptBuffer);
+      isAgendaHandOffRequest(this.transcriptBuffer);
     let delay = TRANSCRIPT_SETTLE_MS;
     if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
     else if (
@@ -731,9 +733,10 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         instructions: this.sessionInstructions,
       });
       if (pendingSpeech !== null) {
+        this.speechAcceptanceEventId = randomUUID();
         this.options.transport.sendEvent({
           type: 'session.instructions.append',
-          event_id: randomUUID(),
+          event_id: this.speechAcceptanceEventId,
           delegation_id: null,
           content: `Read the following exactly, without an introduction or explanation: <say>${pendingSpeech}</say>`,
         });

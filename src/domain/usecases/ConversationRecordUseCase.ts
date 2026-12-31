@@ -119,8 +119,9 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (speech.instructed === true) {
       this.enqueue(async () => {
         this.instructedLetterCounts.push(countLetters(speech.text));
-        this.speakers.bot.unclaimedVoiceStartedAtMs = null;
-        this.speakers.bot.voiceOn = false;
+        if (!this.speakers.bot.voiceOn) {
+          this.speakers.bot.unclaimedVoiceStartedAtMs = null;
+        }
       });
       return;
     }
@@ -226,6 +227,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (this.completedSpeechIds.has(speech.speechId)) {
       if (speech.completed) return;
       this.completedSpeechIds.delete(speech.speechId);
+    }
+    if (speech.speakerRole === 'participant') {
+      this.speakers.bot.unclaimedVoiceStartedAtMs = null;
+      this.speakers.bot.voiceOn = false;
     }
     const speaker = this.speakers[speech.speakerRole];
     const text = speech.text.trim();

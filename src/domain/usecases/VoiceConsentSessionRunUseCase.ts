@@ -103,9 +103,10 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         | null;
     },
   ) {
-    this.facilitation = options.facilitator
+    const facilitator = options.facilitator;
+    this.facilitation = facilitator
       ? new FacilitationRunUseCase({
-          config: options.facilitator,
+          config: facilitator,
           speak: (text) => options.session.speak(text),
           log: options.log,
           onSpoken: (text) => {
@@ -113,22 +114,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
               this.closingSpokenAtMs = options.now();
           },
           onAgendaAdvanced: (currentAgendaIndex) =>
-            options.session.appendInstructions?.(
-              buildAgendaUpdateInstruction(
-                options.facilitator!,
-                currentAgendaIndex,
-              ),
+            options.session.appendInstructions(
+              buildAgendaUpdateInstruction(facilitator, currentAgendaIndex),
             ),
         })
       : null;
   }
 
   requestRecordingConsent = async (): Promise<RecordingConsentScope> => {
-    this.options.session.beginExclusiveSpeech?.();
+    this.options.session.beginExclusiveSpeech();
     try {
       return await this.requestRecordingConsentInternal();
     } finally {
-      this.options.session.endExclusiveSpeech?.();
+      this.options.session.endExclusiveSpeech();
     }
   };
 
