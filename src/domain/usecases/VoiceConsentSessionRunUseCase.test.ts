@@ -1897,6 +1897,39 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
 
   it.each<[string, Meeting]>([
     [
+      'an internal person while only the external guest is listed',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Jiro Sakurai'],
+        caption: 'Hanako Aoyama',
+      },
+    ],
+    [
+      'an internal person while the external guest is the only active speaker',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Jiro Sakurai', 'Saburo Kaede', 'Ken (Design)'],
+        active: ['Jiro Sakurai'],
+        caption: 'Hanako Aoyama',
+      },
+    ],
+    [
+      'an unknown person while only the external guest is listed',
+      {
+        external: ['Jiro Sakurai'],
+        participants: ['Jiro Sakurai'],
+        caption: 'Shiro Tsubaki',
+      },
+    ],
+  ])(
+    'does not replace the caption speaker with a guessed name when the caption names %s',
+    async (_situation, meeting) => {
+      expectNoRecording(await answerYes(meeting));
+    },
+  );
+
+  it.each<[string, Meeting]>([
+    [
       'an invited guest matches one of several external names',
       {
         external: ['櫻井 次郎', 'Jiro Sakurai', 'jiro.sakurai'],
