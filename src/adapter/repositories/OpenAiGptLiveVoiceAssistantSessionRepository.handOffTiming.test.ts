@@ -1,8 +1,6 @@
 import { FacilitationRunUseCase } from '../../domain/usecases/FacilitationRunUseCase';
 import { FacilitatorConfig } from '../../domain/entities/FacilitatorConfig';
-import {
-  OpenAiGptLiveVoiceAssistantSessionRepository,
-} from './OpenAiGptLiveVoiceAssistantSessionRepository';
+import { OpenAiGptLiveVoiceAssistantSessionRepository } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 
 class FakeTransport implements GptLiveAudioTransport {
@@ -145,9 +143,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
     });
     await tickAt(facilitator, baseMs, 1495);
 
-    expect(spoken).toEqual([
-      { text: 'Second hand-off', atMs: baseMs + 1436 },
-    ]);
+    expect(spoken).toEqual([{ text: 'Second hand-off', atMs: baseMs + 1436 }]);
     expect(spoken[0]?.atMs).toBeLessThanOrEqual(baseMs + 1500);
   });
 
