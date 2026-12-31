@@ -453,20 +453,13 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           return 'refused';
         }
         answer = await this.attributeAnswer(reply, askedAtMs);
-        const consentReply = this.consentReplyOf(
-          reply.utterance,
-          question,
-          answer.participant,
-        );
         event = {
           kind: 'reply',
-          reply:
-            reply.reply === 'ok' &&
-            classifiedAnswer.recording === 'unclear' &&
-            classifiedAnswer.transcription === 'unclear' &&
-            answer.participant === 'external'
-              ? 'ok'
-              : consentReply,
+          reply: this.consentReplyOf(
+            reply.utterance,
+            question,
+            answer.participant,
+          ),
           utterance: reply.utterance,
           atMs: reply.atMs,
         };

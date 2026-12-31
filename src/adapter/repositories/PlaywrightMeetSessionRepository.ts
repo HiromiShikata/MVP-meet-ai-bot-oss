@@ -23,6 +23,7 @@ import { VoiceAudioDevices } from '../../domain/usecases/adapter-interfaces/Voic
 import { buildRecordingOverlayScript } from './buildRecordingOverlayScript';
 import { RecordingScreenPresenter } from '../../domain/usecases/adapter-interfaces/RecordingScreenPresenter';
 import { MeetParticipantDirectory } from '../../domain/usecases/adapter-interfaces/MeetParticipantDirectory';
+import { buildBotCameraScript } from './buildBotCameraScript';
 
 const EXISTING_DEVICE_LABELS = [
   'このデバイスでも参加',
@@ -31,6 +32,7 @@ const EXISTING_DEVICE_LABELS = [
 const LONE_JOIN_LABELS = ['今すぐ参加', 'Join now'];
 const TURN_OFF_MIC_LABELS = ['Turn off microphone', 'マイクをオフ'];
 const TURN_OFF_CAM_LABELS = ['Turn off camera', 'カメラをオフ'];
+const TURN_ON_CAM_LABELS = ['Turn on camera', 'カメラをオン'];
 const CAPTION_TOGGLE_LABELS = [
   'Turn on captions',
   'Captions',
@@ -148,6 +150,7 @@ export class PlaywrightMeetSessionRepository
         throw new Error(`Created Chrome target was not found: ${targetId}`);
       this.page = meetingPage;
       await this.installAudioRouting(meetingPage);
+      await this.installBotCamera(meetingPage);
       return;
     }
     const removedLocks = releaseStaleChromeProfileLocks(profileDir);
@@ -190,6 +193,8 @@ export class PlaywrightMeetSessionRepository
       origin: 'https://meet.google.com',
     });
     this.page = await this.context.newPage();
+    await this.installAudioRouting(this.page);
+    await this.installBotCamera(this.page);
   };
   applyRecordingLayout = async (): Promise<void> => {
     const page = this.requirePage();
@@ -416,6 +421,17 @@ export class PlaywrightMeetSessionRepository
     }, this.options.voiceAudioDevices ?? null);
   };
 
+  private installBotCamera = async (page: Page): Promise<void> => {
+    if (
+      this.options.botImageDataUrl === null ||
+      this.options.botImageDataUrl === undefined
+    )
+      return;
+    await page.addInitScript(
+      buildBotCameraScript({ botImageDataUrl: this.options.botImageDataUrl }),
+    );
+  };
+
   private waitForSignInDestination = async (page: Page): Promise<URL> => {
     let previousUrl = page.url();
     let unchangedMs = 0;
@@ -606,12 +622,24 @@ export class PlaywrightMeetSessionRepository
   };
 
   disableCamera = async (): Promise<void> => {
-    const camera = await this.clickFirstByText(TURN_OFF_CAM_LABELS, 4000);
-    this.transcriptRepository.event(
-      camera
-        ? 'Camera turned off.'
-        : 'Camera toggle not found (may already be off).',
-    );
+    if (
+      this.options.botImageDataUrl !== null &&
+      this.options.botImageDataUrl !== undefined
+    ) {
+      const camera = await this.clickFirstByText(TURN_ON_CAM_LABELS, 4000);
+      this.transcriptRepository.event(
+        camera
+          ? 'Camera turned on.'
+          : 'Camera on control not found (may already be on).',
+      );
+    } else {
+      const camera = await this.clickFirstByText(TURN_OFF_CAM_LABELS, 4000);
+      this.transcriptRepository.event(
+        camera
+          ? 'Camera turned off.'
+          : 'Camera toggle not found (may already be off).',
+      );
+    }
     await this.screenshot('02-prejoin-ready');
   };
 
