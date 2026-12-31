@@ -17,33 +17,59 @@ export const normalizeForMatch = (text: string): string =>
     .replace(/[\s、。,.!！?？]/g, '')
     .toLowerCase();
 
-const nameMatchKeys = (name: string): string[] => {
-  const words = name.normalize('NFKC').toLowerCase().trim().split(/\s+/);
-  if (words.length === 1 && words[0] === '') return [];
-  const compact = words.join('');
-  const wordOrderIndependent = [...words].sort().join('');
-  if (words.length > 4)
-    return compact === wordOrderIndependent
-      ? [compact]
-      : [compact, wordOrderIndependent];
-  const permutations = (
-    remainingWords: string[],
-    prefixWords: string[],
-  ): string[] => {
-    if (remainingWords.length === 0) return [prefixWords.join('')];
-    return remainingWords.flatMap((word, index) =>
-      permutations(
-        [...remainingWords.slice(0, index), ...remainingWords.slice(index + 1)],
-        [...prefixWords, word],
-      ),
-    );
+const MAX_NAME_MATCH_SEARCH_STEPS = 10000;
+
+const nameWords = (name: string): string[] =>
+  name.normalize('NFKC').toLowerCase().trim().split(/\s+/);
+
+const canSpellCompactName = (compact: string, words: string[]): boolean => {
+  const failedStates = new Set<string>();
+  const used = new Array(words.length).fill(false);
+  let searchSteps = 0;
+
+  const search = (offset: number, remainingWords: number): boolean => {
+    if (offset === compact.length) return remainingWords === 0;
+    if (remainingWords === 0 || searchSteps >= MAX_NAME_MATCH_SEARCH_STEPS)
+      return false;
+    const state = `${offset}:${used.map((isUsed) => (isUsed ? '1' : '0')).join('')}`;
+    if (failedStates.has(state)) return false;
+    searchSteps += 1;
+
+    const triedWords = new Set<string>();
+    for (let index = 0; index < words.length; index += 1) {
+      const word = words[index];
+      if (
+        used[index] ||
+        triedWords.has(word) ||
+        !compact.startsWith(word, offset)
+      )
+        continue;
+      triedWords.add(word);
+      used[index] = true;
+      if (search(offset + word.length, remainingWords - 1)) return true;
+      used[index] = false;
+    }
+    failedStates.add(state);
+    return false;
   };
-  return [...new Set(permutations(words, []))];
+
+  return search(0, words.length);
 };
 
 export const namesMatch = (left: string, right: string): boolean => {
-  const rightKeys = new Set(nameMatchKeys(right));
-  return nameMatchKeys(left).some((key) => rightKeys.has(key));
+  const leftWords = nameWords(left);
+  const rightWords = nameWords(right);
+  if (
+    (leftWords.length === 1 && leftWords[0] === '') ||
+    (rightWords.length === 1 && rightWords[0] === '')
+  )
+    return false;
+  if (leftWords.slice().sort().join('') === rightWords.slice().sort().join(''))
+    return true;
+  return (
+    canSpellCompactName(leftWords.join(''), rightWords) ||
+    canSpellCompactName(rightWords.join(''), leftWords)
+  );
 };
 
 const CAPTION_TWIN_WINDOW_MS = 2000;
