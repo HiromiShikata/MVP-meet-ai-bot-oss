@@ -1741,6 +1741,9 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
     ['Hanako Aoyama', 'AoyamaHanako'],
     ['Hanako Aoyama', 'Ｈａｎａｋｏ　Ａｏｙａｍａ'],
     ['アオヤマ ハナコ', 'ﾊﾅｺ ｱｵﾔﾏ'],
+    ['Aoyama Hanako', 'HanakoAoyama'],
+    ['HanakoAoyama', 'Aoyama Hanako'],
+    ['Hanako Midori Aoyama', 'AoyamaHanakoMidori'],
   ];
 
   it.each(sameNames)(
