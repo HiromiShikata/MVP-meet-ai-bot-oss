@@ -1,5 +1,8 @@
 import { FacilitatorConfig } from '../entities/FacilitatorConfig';
-import { buildFacilitatorInstructions } from './FacilitatorInstructionsBuildUseCase';
+import {
+  buildAgendaUpdateInstruction,
+  buildFacilitatorInstructions,
+} from './FacilitatorInstructionsBuildUseCase';
 
 const config: FacilitatorConfig = {
   facilitatorName: 'Facilitator',
@@ -66,6 +69,43 @@ describe('buildFacilitatorInstructions', () => {
     });
 
     expect(instructions).toContain('現在の議題は現在の議題です。');
+  });
+
+  it('states the selected current item and only the next item for next-item questions', () => {
+    const instructions = buildFacilitatorInstructions(
+      {
+        ...config,
+        agenda: [
+          { title: '最初の議題', handOffText: '最初の議題です。' },
+          { title: '現在の議題', handOffText: '現在の議題です。' },
+          { title: '次の議題', handOffText: '次の議題です。' },
+        ],
+      },
+      1,
+    );
+
+    expect(instructions).toContain('現在の議題は現在の議題です。');
+    expect(instructions).toContain('次の議題は次の議題です。');
+    expect(instructions).toContain(
+      '「次の議題は何ですか」と尋ねられたら、次の議題だけを答えてください。議題一覧の全体は答えないでください。',
+    );
+  });
+
+  it('builds a silent agenda update instruction', () => {
+    const instruction = buildAgendaUpdateInstruction(
+      {
+        ...config,
+        agenda: [
+          { title: '最初の議題', handOffText: '最初の議題です。' },
+          { title: '次の議題', handOffText: '次の議題です。' },
+        ],
+      },
+      1,
+    );
+
+    expect(instruction).toContain('現在の議題は次の議題です。');
+    expect(instruction).toContain('次の議題はなしです。');
+    expect(instruction).toContain('この更新には何も答えないでください。');
   });
 
   it('keeps the null-config output exactly', () => {

@@ -148,6 +148,29 @@ describe('FacilitationRunUseCase', () => {
     expect(isAgendaHandOffRequest('今日は暑いです')).toBe(false);
   });
 
+  it.each([
+    '次の議題は何ですか',
+    '次の話題は何',
+    '次の項目って何ですか',
+  ])('does not advance for a next-item question: %s', (utterance) => {
+    expect(isAgendaHandOffRequest(utterance)).toBe(false);
+  });
+
+  it('reports the current agenda index after a hand-off finishes', async () => {
+    const advanced: number[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config,
+      speak: async () => undefined,
+      log: () => undefined,
+      onAgendaAdvanced: (index) => advanced.push(index),
+    });
+
+    useCase.onUtterance('次の議題に進みましょう');
+    await useCase.tick(FACILITATION_QUIET_MS);
+
+    expect(advanced).toEqual([1]);
+  });
+
   it('starts on item 1, announces item 2 on the first handoff, and announces no more after the last item', async () => {
     const spoken: string[] = [];
     const useCase = new FacilitationRunUseCase({

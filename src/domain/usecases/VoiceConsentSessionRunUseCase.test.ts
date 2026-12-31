@@ -21,6 +21,7 @@ class FakeSession implements VoiceAssistantSessionRepository {
     { reply: 'ok', utterance: 'はい', atMs: 1200 },
   ];
   closeCount = 0;
+  exclusiveEvents: string[] = [];
   billed = 0;
   listener: ((event: VoiceUtterance) => void) | null = null;
   speechListener: ((speech: VoiceSpeech) => void) | null = null;
@@ -60,6 +61,12 @@ class FakeSession implements VoiceAssistantSessionRepository {
   billedSeconds = (): number => this.billed;
   close = async (): Promise<void> => {
     this.closeCount += 1;
+  };
+  beginExclusiveSpeech = (): void => {
+    this.exclusiveEvents.push('begin');
+  };
+  endExclusiveSpeech = (): void => {
+    this.exclusiveEvents.push('end');
   };
 }
 
@@ -241,6 +248,7 @@ describe('VoiceConsentSessionRunUseCase', () => {
         }),
       ]),
     );
+    expect(session.exclusiveEvents).toEqual(['begin', 'end']);
   });
 
   it('re-asks once after an unclear answer and refuses recording after a second unclear answer', async () => {
@@ -259,6 +267,36 @@ describe('VoiceConsentSessionRunUseCase', () => {
       RECORDING_CONSENT_QUESTION,
     ]);
     expect(session.closeCount).toBe(1);
+    expect(session.exclusiveEvents).toEqual(['begin', 'end']);
+  });
+
+  it.each([
+    {
+      name: 'both refused',
+      replies: [
+        { reply: 'refused' as const, utterance: '録画も文字起こしも結構です', atMs: 1000 },
+      ],
+      expected: 'not-granted' as const,
+    },
+    {
+      name: 'recording refused only',
+      replies: [
+        { reply: 'refused' as const, utterance: '録画は結構です', atMs: 1000 },
+        { reply: 'ok' as const, utterance: '文字起こしはお願いします', atMs: 1100 },
+      ],
+      expected: 'transcription-only' as const,
+    },
+  ])('ends exclusive speech for every consent outcome: $name', async ({ replies, expected }) => {
+    const session = new FakeSession();
+    session.replies = replies;
+    const useCase = run(session, [], {
+      captions: replies.map((reply) => ({ speaker: 'Guest Taro', text: reply.utterance })),
+      sleep: inertCostWatchSleep,
+      isStopped: () => false,
+    });
+
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(expected);
+    expect(session.exclusiveEvents).toEqual(['begin', 'end']);
   });
 
   it('does not open when the cost limit already requires closing and closes idempotently', async () => {

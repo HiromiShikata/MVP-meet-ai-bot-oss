@@ -880,3 +880,87 @@ describe('one line per spoken utterance under unreliable voice detection', () =>
     }
   });
 });
+
+describe('instructed bot speech timing', () => {
+  it('uses the later voice start after a paused earlier bot line', async () => {
+    const repository = new FakeConversationLogRepository();
+    const recorder = new ConversationRecordUseCase({
+      repository,
+      screen: null,
+      sessionEventLog: null,
+      botSpeakerName: 'Bot',
+      now: () => 1000,
+      log: jest.fn(),
+      participantDirectory: {
+        listOtherParticipantNames: async () => ['Guest'],
+        listActiveSpeakerNames: async () => [],
+      },
+    });
+    await recorder.grantConsent();
+    recorder.noteSpeech({
+      speechId: 'first-bot',
+      speakerRole: 'bot',
+      text: '最初の案内です。',
+      startedAtMs: 100,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'first-bot',
+      speakerRole: 'bot',
+      text: '最初の案内です。',
+      startedAtMs: 200,
+      completed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'pause-start',
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: 300,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'participant',
+      speakerRole: 'participant',
+      text: 'はい。',
+      startedAtMs: 400,
+      completed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'instruction',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 500,
+      completed: false,
+      instructed: true,
+    });
+    recorder.noteSpeech({
+      speechId: 'pause-start',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 600,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'real-start',
+      speakerRole: 'bot',
+      text: '',
+      startedAtMs: 700,
+      completed: false,
+    });
+    recorder.noteSpeech({
+      speechId: 'real-start',
+      speakerRole: 'bot',
+      text: '次の案内です。',
+      startedAtMs: 800,
+      completed: true,
+    });
+
+    await recorder.flush();
+
+    expect(repository.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: '次の案内です。', atMs: 700 }),
+      ]),
+    );
+  });
+});
