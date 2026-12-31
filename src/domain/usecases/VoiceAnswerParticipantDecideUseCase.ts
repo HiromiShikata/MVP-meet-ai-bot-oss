@@ -20,6 +20,12 @@ export const normalizeForMatch = (text: string): string =>
 const nameMatchKeys = (name: string): string[] => {
   const words = name.normalize('NFKC').toLowerCase().trim().split(/\s+/);
   if (words.length === 1 && words[0] === '') return [];
+  const compact = words.join('');
+  const wordOrderIndependent = [...words].sort().join('');
+  if (words.length > 4)
+    return compact === wordOrderIndependent
+      ? [compact]
+      : [compact, wordOrderIndependent];
   const permutations = (
     remainingWords: string[],
     prefixWords: string[],
@@ -91,12 +97,17 @@ export const decideAnswerParticipant = (input: {
 }): VoiceAnswerParticipant => {
   if (input.speakerName === null || normalizeForMatch(input.speakerName) === '')
     return 'unidentified';
+  const canJudgeExternal =
+    input.externalGuestCount !== undefined &&
+    input.internalGuestNamesComplete !== undefined;
   const isInternal = input.internalSpeakerNames.some((name) =>
     namesMatch(name, input.speakerName as string),
   );
-  const isExternal = input.externalSpeakerNames.some((name) =>
-    namesMatch(name, input.speakerName as string),
-  );
+  const isExternal =
+    canJudgeExternal &&
+    input.externalSpeakerNames.some((name) =>
+      namesMatch(name, input.speakerName as string),
+    );
   if (isExternal && !isInternal) return 'external';
   if (isInternal && !isExternal) return 'internal';
   if (

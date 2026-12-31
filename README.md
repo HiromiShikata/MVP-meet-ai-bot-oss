@@ -372,12 +372,15 @@ Consent is attributed to the speaker of the Meet caption row that carries the an
 The bot's own name is taken from `botSpeakerName`; `internalSpeakerNames` is the list of
 speaker names supplied by the caller. An empty or missing list makes voice-consent mode refuse to
 start. `externalSpeakerNames` is the list of invitee display names supplied by the caller.
-A name match uses NFKC, case-insensitive comparison, whitespace removal, and either order of
-whitespace-separated name words. A caption speaker matching `botSpeakerName` or
+A name match uses NFKC, case-insensitive comparison, and joined whitespace-separated name words.
+Names with up to four words match in every word order, including a spaced name against the
+equivalent unspaced string; names with more than four words match only their original joined form
+or their alphabetically sorted-words joined form. A caption speaker matching `botSpeakerName` or
 `internalSpeakerNames` is internal; a speaker matching `externalSpeakerNames` and no internal name
-is external. When both optional guest fields are present, an otherwise unknown speaker is external
-only when `internalGuestNamesComplete` is true, the directory contains an internal match, and between one and
-`externalGuestCount` participants match no internal name. Missing guest fields disable that rule. A speaker matching
+is external. External judgements based on participant counts require both `externalGuestCount` and
+`internalGuestNamesComplete` in the configuration. An otherwise unknown speaker is external only when
+`internalGuestNamesComplete` is true, the directory contains an internal match, and between one and
+`externalGuestCount` participants match no internal name. Missing either guest field disables that rule. A speaker matching
 both internal and external names, or no name, is unidentified. An empty external list never starts
 recording.
 Recording starts only when at least one external participant approves and nobody refuses; transcription-only starts the same way after a

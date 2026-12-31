@@ -42,7 +42,7 @@ import {
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
 
-export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 1000;
+export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 0;
 const MAX_CAPTION_ROWS = 500;
 
 const STOP_REQUEST_PATTERN =
@@ -463,7 +463,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       }
     }
     while (
-      reply.reply !== 'refused' &&
       decision.participant === 'unidentified' &&
       elapsedMs < CAPTION_ATTRIBUTION_MAX_WAIT_MS
     ) {
