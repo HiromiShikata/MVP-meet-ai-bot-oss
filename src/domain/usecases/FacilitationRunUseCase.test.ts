@@ -321,3 +321,67 @@ describe('facilitation timing contract', () => {
     expect(FACILITATION_QUIET_MS).toBe(1500);
   });
 });
+
+describe('FacilitationRunUseCase consent hold', () => {
+  const endAtMs = 20 * 60000;
+
+  it('speaks no time notice or closing while the consent exchange is held, and speaks the closing once after it settles', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...config, meetingEndAtMs: endAtMs },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+
+    useCase.holdUntilConsentSettled();
+    useCase.onSpeechActivity(0);
+    await useCase.tick(endAtMs - 10 * 60000 + FACILITATION_QUIET_MS);
+    await useCase.tick(endAtMs + FACILITATION_QUIET_MS);
+    expect(spoken).toEqual([]);
+
+    useCase.onConsentSettled();
+    await useCase.tick(endAtMs + FACILITATION_QUIET_MS);
+    await useCase.tick(endAtMs + 2 * FACILITATION_QUIET_MS);
+    expect(spoken).toEqual(['closing']);
+  });
+
+  it('speaks a time notice on its usual schedule once the consent exchange has settled', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...config, meetingEndAtMs: endAtMs },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+
+    useCase.holdUntilConsentSettled();
+    useCase.onConsentSettled();
+    useCase.onSpeechActivity(0);
+    await useCase.tick(endAtMs - 10 * 60000 + FACILITATION_QUIET_MS);
+    expect(spoken).toEqual(['お時間まで残り約10分です。']);
+  });
+
+  it('waits for the bot voice to stop before speaking the closing that became due after the consent exchange', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...config, meetingEndAtMs: 1000 },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+
+    useCase.holdUntilConsentSettled();
+    useCase.onBotVoiceStarted();
+    useCase.onConsentSettled();
+    await useCase.tick(2000);
+    expect(spoken).toEqual([]);
+
+    useCase.onBotVoiceEnded();
+    await useCase.tick(2000);
+    expect(spoken).toEqual(['closing']);
+  });
+});

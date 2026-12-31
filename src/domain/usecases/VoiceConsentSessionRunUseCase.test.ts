@@ -1724,3 +1724,74 @@ describe('recording acknowledgement timing contract', () => {
     );
   });
 });
+
+describe('VoiceConsentSessionRunUseCase closing and time notice during consent', () => {
+  const facilitator = {
+    facilitatorName: 'Facilitator',
+    companyName: 'テスト株式会社',
+    meetingStartAtMs: 0,
+    meetingEndAtMs: 20 * 60000,
+    greetingText: 'こんにちは、テスト株式会社の Facilitator です。',
+    closingText: 'そろそろまとめに入ります。',
+    agenda: [{ title: '一つ目', handOffText: '次は二つ目の議題です。' }],
+    timeAnnouncementMinutesBeforeEnd: [10, 5],
+    botSpeakerName: 'Facilitator',
+    internalSpeakerNames: ['Example Host'],
+    externalSpeakerNames: ['Guest Taro'],
+  };
+
+  it('does not speak the closing that became due during the greeting and consent, and speaks it once after the consent exchange', async () => {
+    const session = new FakeSession();
+    const nowMs = 1000;
+    session.replies = [{ reply: 'ok', utterance: 'はい', atMs: nowMs + 200 }];
+    const useCase = new VoiceConsentSessionRunUseCase({
+      session,
+      consentRecordRepository: { append: async () => undefined },
+      costLimitUsd: 10,
+      now: () => nowMs,
+      sleep: () => new Promise<void>(() => undefined),
+      isStopped: () => false,
+      log: () => undefined,
+      facilitator: { ...facilitator, meetingEndAtMs: 1000 },
+    });
+    session.onSpeak = (text) => {
+      if (text === facilitator.greetingText) void useCase.tickFacilitation();
+    };
+    useCase.noteCaption(guestAnswerCaption);
+    await useCase.requestRecordingConsent();
+    expect(session.spoken).not.toContain(facilitator.closingText);
+
+    await useCase.tickFacilitation();
+    expect(
+      session.spoken.filter((text) => text === facilitator.closingText),
+    ).toHaveLength(1);
+  });
+
+  it('does not speak a time notice that became due during the consent exchange until it has settled', async () => {
+    const session = new FakeSession();
+    const nowMs = facilitator.meetingEndAtMs - 10 * 60000;
+    session.replies = [{ reply: 'ok', utterance: 'はい', atMs: nowMs + 200 }];
+    const useCase = new VoiceConsentSessionRunUseCase({
+      session,
+      consentRecordRepository: { append: async () => undefined },
+      costLimitUsd: 10,
+      now: () => nowMs,
+      sleep: () => new Promise<void>(() => undefined),
+      isStopped: () => false,
+      log: () => undefined,
+      facilitator,
+    });
+    const tenMinuteNotice = 'お時間まで残り約10分です。';
+    session.onSpeak = (text) => {
+      if (text === facilitator.greetingText) void useCase.tickFacilitation();
+    };
+    useCase.noteCaption(guestAnswerCaption);
+    await useCase.requestRecordingConsent();
+    expect(session.spoken).not.toContain(tenMinuteNotice);
+
+    await useCase.tickFacilitation();
+    expect(
+      session.spoken.filter((text) => text === tenMinuteNotice),
+    ).toHaveLength(1);
+  });
+});
