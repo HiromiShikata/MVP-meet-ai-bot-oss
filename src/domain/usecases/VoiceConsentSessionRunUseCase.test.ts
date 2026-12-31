@@ -1947,8 +1947,70 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
         caption: 'Jiro Sakurai',
       },
     ],
+    [
+      'the caption names an outsider who is spelled unlike every participant',
+      {
+        guests: completeGuests(1),
+        participants: ['Hanako Aoyama', 'Jiro Sakurai'],
+        caption: 'J. Sakurai',
+      },
+    ],
   ])('records when %s', async (_situation, meeting) => {
     await expect(answerYes(meeting)).resolves.toEqual(recordedAsExternal);
+  });
+
+  it('records when the caption naming the outsider arrives during the caption wait', async () => {
+    let nowMs = 1000;
+    const session = new FakeSession();
+    session.waitForConsentReply = async () => {
+      nowMs = 1200;
+      return { reply: 'ok', utterance: 'はい', atMs: 1200 };
+    };
+    const records: { participant: string | null }[] = [];
+    const useCase: VoiceConsentSessionRunUseCase = run(
+      session,
+      records as unknown[],
+      {
+        facilitator: {
+          ...internalFacilitator,
+          greetingText: '',
+          internalSpeakerNames: ['Hanako Aoyama'],
+          externalSpeakerNames: [],
+          ...completeGuests(1),
+        },
+        captions: [],
+        participantDirectory: {
+          listOtherParticipantNames: async () => [
+            'Hanako Aoyama',
+            'Jiro Sakurai',
+          ],
+          listActiveSpeakerNames: async () => [],
+        },
+        costLimitUsd: 0.1,
+        now: () => nowMs,
+        sleep: async (milliseconds) => {
+          nowMs += milliseconds;
+          useCase.noteCaption({
+            timestamp: 't',
+            speaker: 'Jiro Sakurai',
+            text: 'はい',
+          });
+        },
+      },
+    );
+    session.speak = async (text) => {
+      session.spoken.push(text);
+      if (text === 'ありがとうございます。では開始させていただきます。')
+        session.billed = 120;
+    };
+
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        participant: 'external',
+        speakerName: 'Jiro Sakurai',
+      }),
+    );
   });
 
   it.each([
