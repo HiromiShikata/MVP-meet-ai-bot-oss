@@ -119,9 +119,8 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (speech.instructed === true) {
       this.enqueue(async () => {
         this.instructedLetterCounts.push(countLetters(speech.text));
-        if (!this.speakers.bot.voiceOn) {
-          this.speakers.bot.unclaimedVoiceStartedAtMs = null;
-        }
+        this.speakers.bot.unclaimedVoiceStartedAtMs = null;
+        this.speakers.bot.voiceOn = false;
       });
       return;
     }
@@ -227,10 +226,6 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (this.completedSpeechIds.has(speech.speechId)) {
       if (speech.completed) return;
       this.completedSpeechIds.delete(speech.speechId);
-    }
-    if (speech.speakerRole === 'participant') {
-      this.speakers.bot.unclaimedVoiceStartedAtMs = null;
-      this.speakers.bot.voiceOn = false;
     }
     const speaker = this.speakers[speech.speakerRole];
     const text = speech.text.trim();
@@ -496,10 +491,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
 
   private writeUtterance = (utterance: Utterance): void => {
     utterance.written = true;
-    this.lastWrittenAtMs = Math.max(
-      this.lastWrittenAtMs,
-      utterance.startedAtMs,
-    );
+    this.lastWrittenAtMs =
+      utterance.speakerRole === 'bot' && utterance.voiced
+        ? utterance.startedAtMs
+        : Math.max(this.lastWrittenAtMs, utterance.startedAtMs);
     this.writeEntry({
       speakerName: utterance.speakerName,
       speakerRole: utterance.speakerRole,
