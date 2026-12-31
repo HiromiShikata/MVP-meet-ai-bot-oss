@@ -9,10 +9,12 @@ export const WORDLESS_VOICE_LIMIT_MS = 6000;
 
 const AGENDA_HANDOFF_REQUEST_PATTERN = /次の議題|次に進|次へ|次の話題|次の項目/;
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
+const AGENDA_HANDOFF_QUESTION_PATTERN =
+  /次の(?:議題|話題|項目)(?:(?:は|って)\s*(?:何|なに|なん|どれ|どんな)|を\s*(?:教えて|おしえて)|(?:は|って)\s*[？?])/u;
 
 export const isAgendaHandOffRequest = (utterance: string): boolean =>
   AGENDA_HANDOFF_REQUEST_PATTERN.test(utterance) &&
-  !/次の(?:議題|話題|項目).*(?:何|なに|って)/u.test(utterance);
+  !AGENDA_HANDOFF_QUESTION_PATTERN.test(utterance);
 
 export const timeAnnouncementText = (minutesLeft: number): string =>
   `お時間まで残り約${minutesLeft}分です。`;
