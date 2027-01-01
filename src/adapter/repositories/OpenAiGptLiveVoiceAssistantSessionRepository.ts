@@ -35,8 +35,6 @@ export const PRECEDING_VOICE_TAIL_MAX_MS = 500;
 const isCompleteSentence = (transcript: string): boolean =>
   /(?:です|ます|ません|ください|しょう)(?:。)?$/.test(transcript.trim());
 
-// A complete answer is fast only when it is clear for the consent question that
-// is actually asked. While no consent answer is awaited, any complete sentence is fast.
 const isFastAnswer = (
   transcript: string,
   awaitedConsentQuestion: VoiceConsentQuestion | null,
