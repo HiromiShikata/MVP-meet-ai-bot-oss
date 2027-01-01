@@ -1432,8 +1432,12 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     expect(session.spoken).not.toContain(facilitator.closingText);
   });
 
-  const startTimedMeeting = async (meetingEndAtMs: number) => {
+  const startTimedMeeting = async (
+    meetingEndAtMs: number,
+    replies?: (VoiceConsentReplyEvent | null)[],
+  ) => {
     const session = new FakeSession();
+    if (replies !== undefined) session.replies = replies;
     const clock = { nowMs: 0 };
     const spokenAt: { text: string; atMs: number }[] = [];
     const useCase = new VoiceConsentSessionRunUseCase({
@@ -1474,7 +1478,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     return {
       spokenAt,
       closings: () =>
-        spokenAt.filter(({ text }) => text === facilitator.closingText),
+        spokenAt.filter(({ text }) => text.startsWith(facilitator.closingText)),
       timeline,
       participantVoiceStarts: () => emit('participant', '', false),
       participantWords: () => emit('participant', '質問です', false),
@@ -1482,8 +1486,46 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
       botText: () => emit('bot', '答えです', false),
       botVoiceStarts: () => emit('bot', '', false),
       botVoiceEnds: () => emit('bot', '', true),
+      stopRecordingByVoice: () =>
+        session.listener?.({
+          utterance: '録画を止めてください',
+          reply: 'unclear',
+        } as VoiceUtterance),
     };
   };
+
+  it('speaks the recording end sentence after the closing while the recording runs', async () => {
+    const meeting = await startTimedMeeting(11600);
+
+    await meeting.timeline(30000);
+
+    expect(meeting.closings().map(({ text }) => text)).toEqual([
+      `${facilitator.closingText}録画は、皆様のご退出とともに終了いたします。`,
+    ]);
+  });
+
+  it('speaks the closing without the recording end sentence when the recording was refused', async () => {
+    const meeting = await startTimedMeeting(11600, [
+      { reply: 'refused', utterance: '録画は結構です', atMs: 1200 },
+      { reply: 'ok', utterance: 'はい', atMs: 1200 },
+    ]);
+
+    await meeting.timeline(30000);
+
+    expect(meeting.closings().map(({ text }) => text)).toEqual([
+      facilitator.closingText,
+    ]);
+  });
+
+  it('speaks the closing without the recording end sentence when the recording is stopped during the meeting', async () => {
+    const meeting = await startTimedMeeting(11600);
+
+    await meeting.timeline(30000, [[2000, meeting.stopRecordingByVoice]]);
+
+    expect(meeting.closings().map(({ text }) => text)).toEqual([
+      facilitator.closingText,
+    ]);
+  });
 
   it('starts the closing only after the voice of the answer to the last utterance has ended', async () => {
     const meeting = await startTimedMeeting(11600);

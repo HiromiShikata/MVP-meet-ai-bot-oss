@@ -151,4 +151,26 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
     expect(closingResolved).toBe(true);
     expect(instructionSends(transport)).toHaveLength(2);
   });
+
+  it('repeats a closing that includes the recording end sentence from its first word when it is cut off', async () => {
+    const { transport, repository } = await buildOpenRepository();
+    const closing =
+      'Closing text. The recording ends when everyone leaves the meeting.';
+    void repository.speak(closing, 'facilitation-closing');
+    await jest.advanceTimersByTimeAsync(0);
+    acknowledgeLastInstruction(transport);
+    transport.handler?.({ type: 'local.output_speech.started' });
+    await jest.advanceTimersByTimeAsync(300);
+
+    transport.handler?.({ type: 'local.input_speech.started' });
+    transport.handler?.({ type: 'local.output_speech.stopped' });
+    transport.handler?.({ type: 'local.input_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1500);
+    await jest.advanceTimersByTimeAsync(2000);
+
+    const sent = instructionSends(transport);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].content).toBe(sent[0].content);
+    expect(sent[1].content).toContain(closing);
+  });
 });

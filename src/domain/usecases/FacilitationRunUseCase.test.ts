@@ -862,3 +862,37 @@ describe('FacilitationRunUseCase speech delivery kinds', () => {
     ]);
   });
 });
+
+describe('FacilitationRunUseCase closing with the recording end sentence', () => {
+  const closingText = '本日はありがとうございました。これで終了いたします。';
+  const recordingEndText = '録画は、皆様のご退出とともに終了いたします。';
+  const cases = [
+    {
+      name: 'a recording is running',
+      isRecording: true,
+      expected: `${closingText}${recordingEndText}`,
+    },
+    {
+      name: 'no recording is running',
+      isRecording: false,
+      expected: closingText,
+    },
+  ];
+
+  it('speaks the recording end sentence after the closing only while a recording runs', async () => {
+    for (const { name, isRecording, expected } of cases) {
+      const spoken: string[] = [];
+      const useCase = new FacilitationRunUseCase({
+        config: { ...config, meetingEndAtMs: 1000, closingText },
+        speak: async (text) => {
+          spoken.push(text);
+        },
+        log: () => undefined,
+        isRecording: () => isRecording,
+      });
+      await useCase.tick(1000);
+      await useCase.tick(1000 + CLOSING_QUIET_MS);
+      expect({ name, spoken }).toEqual({ name, spoken: [expected] });
+    }
+  });
+});
