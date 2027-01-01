@@ -511,11 +511,13 @@ export class ConversationRecordUseCase implements ConversationRecorder {
   private showCaption = async (utterance: Utterance): Promise<void> => {
     const text = this.utteranceText(utterance).replace(/^[\p{P}\s]+/u, '');
     if (text === '' || !utterance.captionAllowed) return;
-    await this.presentOrLog('caption', () =>
-      this.options.screen?.showCaption({
-        speakerName: utterance.speakerName,
-        text,
-      }) ?? null,
+    await this.presentOrLog(
+      'caption',
+      () =>
+        this.options.screen?.showCaption({
+          speakerName: utterance.speakerName,
+          text,
+        }) ?? null,
     );
   };
 
@@ -541,8 +543,9 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       speakerName = await this.participantSpeakerName(null);
     if (speakerName === this.shownSpeakerName) return;
     this.shownSpeakerName = speakerName;
-    await this.presentOrLog('active speaker', () =>
-      this.options.screen?.showActiveSpeaker(speakerName) ?? null,
+    await this.presentOrLog(
+      'active speaker',
+      () => this.options.screen?.showActiveSpeaker(speakerName) ?? null,
     );
   };
 
