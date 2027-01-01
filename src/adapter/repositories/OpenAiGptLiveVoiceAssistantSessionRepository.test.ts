@@ -2465,3 +2465,270 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository isClosed', () => {
     expect(repository.isClosed()).toBe(true);
   });
 });
+
+type TimedConsentEvent = { atMs: number; event: Record<string, unknown> };
+
+const consentStart = (atMs: number): TimedConsentEvent => ({
+  atMs,
+  event: { type: 'local.input_speech.started' },
+});
+const consentStop = (atMs: number): TimedConsentEvent => ({
+  atMs,
+  event: { type: 'local.input_speech.stopped' },
+});
+const consentDelta = (atMs: number, delta: string): TimedConsentEvent => ({
+  atMs,
+  event: { type: 'session.input_transcript.delta', delta },
+});
+
+const consentAnswerCases: {
+  name: string;
+  events: TimedConsentEvent[];
+  utterance: string;
+  finalStopMs: number;
+}[] = [
+  {
+    name: 'accepts recording and transcription',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(1400, 'はい、録画も文字起こしも大丈夫です'),
+    ],
+    utterance: 'はい、録画も文字起こしも大丈夫です',
+    finalStopMs: 1000,
+  },
+  {
+    name: 'refuses recording only',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(1400, 'いいえ、録画は結構です'),
+    ],
+    utterance: 'いいえ、録画は結構です',
+    finalStopMs: 1000,
+  },
+  {
+    name: 'refuses recording and transcription',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(1400, 'いいえ、録画も文字起こしも結構です'),
+    ],
+    utterance: 'いいえ、録画も文字起こしも結構です',
+    finalStopMs: 1000,
+  },
+  {
+    name: 'accepts transcription after a pause',
+    events: [
+      consentStart(0),
+      consentStop(500),
+      consentDelta(600, 'はい、'),
+      consentStart(700),
+      consentStop(2400),
+      consentDelta(2700, '文字起こしは大丈夫です'),
+    ],
+    utterance: 'はい、文字起こしは大丈夫です',
+    finalStopMs: 2400,
+  },
+  {
+    name: 'refuses transcription after a pause',
+    events: [
+      consentStart(0),
+      consentStop(500),
+      consentDelta(600, 'はい、'),
+      consentStart(700),
+      consentStop(1900),
+      consentDelta(2100, '録画は結構です'),
+    ],
+    utterance: 'はい、録画は結構です',
+    finalStopMs: 1900,
+  },
+  {
+    name: 'refuses recording only with the transcript before the voice stop',
+    events: [
+      consentStart(0),
+      consentDelta(900, 'いいえ、録画は結構です'),
+      consentStop(1000),
+    ],
+    utterance: 'いいえ、録画は結構です',
+    finalStopMs: 1000,
+  },
+  {
+    name: 'accepts transcription after a pause with the transcript before the stop',
+    events: [
+      consentStart(0),
+      consentStop(500),
+      consentDelta(600, 'はい、'),
+      consentStart(700),
+      consentDelta(2300, '文字起こしは大丈夫です'),
+      consentStop(2400),
+    ],
+    utterance: 'はい、文字起こしは大丈夫です',
+    finalStopMs: 2400,
+  },
+  {
+    name: 'accepts transcription with a transcript that arrives late',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(2000, '文字起こしは大丈夫です'),
+    ],
+    utterance: '文字起こしは大丈夫です',
+    finalStopMs: 1000,
+  },
+
+  {
+    name: 'refuses transcription only',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(1400, '文字起こしは結構です'),
+    ],
+    utterance: '文字起こしは結構です',
+    finalStopMs: 1000,
+  },
+  {
+    name: 'asks to stop recording',
+    events: [
+      consentStart(0),
+      consentStop(1000),
+      consentDelta(1400, '録画と文字起こしを止めてください'),
+    ],
+    utterance: '録画と文字起こしを止めてください',
+    finalStopMs: 1000,
+  },
+];
+
+const playConsentEvents = async (
+  repository: OpenAiGptLiveVoiceAssistantSessionRepository,
+  transport: FakeTransport,
+  events: TimedConsentEvent[],
+): Promise<{
+  appendedAtMs: number[];
+  replyAtMs: number | null;
+  reply: unknown;
+}> => {
+  const start = Date.now();
+  const appendedAtMs: number[] = [];
+  const replyState: { at: number | null; reply: unknown } = {
+    at: null,
+    reply: undefined,
+  };
+  const sendEvent = transport.sendEvent;
+  transport.sendEvent = (event: Record<string, unknown>): void => {
+    if (event.type === 'session.instructions.append')
+      appendedAtMs.push(Date.now() - start);
+    sendEvent(event);
+  };
+  void repository.waitForConsentReply(30000).then((reply) => {
+    replyState.reply = reply;
+    replyState.at = Date.now() - start;
+  });
+  let elapsed = 0;
+  let spoken = false;
+  for (const step of events) {
+    await jest.advanceTimersByTimeAsync(step.atMs - elapsed);
+    elapsed = step.atMs;
+    transport.handler?.(step.event);
+    if (!spoken && step.event.type === 'session.input_transcript.delta') {
+      spoken = true;
+      void repository.speak('承知いたしました。');
+      await Promise.resolve();
+    }
+  }
+  await jest.advanceTimersByTimeAsync(5000 - elapsed);
+  return {
+    appendedAtMs,
+    replyAtMs: replyState.at,
+    reply: replyState.reply,
+  };
+};
+
+describe('consent answer settle timing', () => {
+  it.each(consentAnswerCases)(
+    'replies within 3 seconds of the voice stop when the customer $name',
+    async ({ events, utterance, finalStopMs }) => {
+      jest.useFakeTimers();
+      try {
+        const transport = new FakeTransport();
+        const repository = buildRepository(transport);
+        await repository.open({ instructions: 'listen' });
+        const result = await playConsentEvents(repository, transport, events);
+
+        expect(result.reply).toMatchObject({ utterance });
+        expect(result.replyAtMs).not.toBeNull();
+        expect(result.replyAtMs).toBeGreaterThanOrEqual(finalStopMs);
+        expect(result.appendedAtMs).toHaveLength(1);
+        expect(result.appendedAtMs[0]).toBeGreaterThanOrEqual(finalStopMs);
+        expect(result.appendedAtMs[0] - finalStopMs).toBeLessThanOrEqual(3000);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('keeps the current wait while the answer meaning is unclear', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const result = await playConsentEvents(repository, transport, [
+        consentStart(0),
+        consentStop(1000),
+        consentDelta(1400, 'えっと、どうしようかな'),
+      ]);
+
+      expect(result.reply).toMatchObject({ reply: 'unclear' });
+      expect(result.replyAtMs).toBe(1400 + TRANSCRIPT_SETTLE_MS);
+      expect(result.appendedAtMs).toEqual([1400 + TRANSCRIPT_SETTLE_MS]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not read a refusal prefix with a pause as the full answer', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const result = await playConsentEvents(repository, transport, [
+        consentStart(0),
+        consentStop(500),
+        consentDelta(600, 'はい、'),
+        consentStart(700),
+        consentStop(1900),
+        consentDelta(2100, '録画は結構です'),
+      ]);
+
+      expect(result.appendedAtMs[0]).toBeGreaterThanOrEqual(1900);
+      expect(result.reply).toMatchObject({ utterance: 'はい、録画は結構です' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('sends the stop reply within 0.5 seconds of the voice stop when the customer asks to stop during a recording', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      const result = await playConsentEvents(repository, transport, [
+        consentStart(0),
+        consentDelta(900, '録画と文字起こしを止めてください'),
+        consentStop(1000),
+      ]);
+
+      expect(result.reply).toMatchObject({
+        utterance: '録画と文字起こしを止めてください',
+      });
+      expect(result.appendedAtMs).toHaveLength(1);
+      expect(result.appendedAtMs[0]).toBeGreaterThanOrEqual(1000);
+      expect(result.appendedAtMs[0] - 1000).toBeLessThanOrEqual(500);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
