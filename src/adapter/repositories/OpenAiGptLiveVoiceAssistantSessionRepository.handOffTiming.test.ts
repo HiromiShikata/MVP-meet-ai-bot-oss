@@ -115,7 +115,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
     jest.useRealTimers();
   });
 
-  it('requests the next agenda line 0.4 s after the last transcript and not before 0.9 s after the measured voice end', async () => {
+  it('requests the next agenda line within one tick of the transcript that completes it, once the voice has stopped', async () => {
     const { transport, facilitator, spoken } = await buildMeeting();
     const baseMs = 10_000;
     send(transport, baseMs, -1189, { type: 'local.input_speech.started' });
@@ -137,17 +137,13 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
       type: 'session.input_transcript.delta',
       delta: 'ましょう',
     });
-    await jest.advanceTimersByTimeAsync(300);
-    await tickAt(facilitator, baseMs, 1436);
-    send(transport, baseMs, 1495, {
-      type: 'session.input_transcript.delta',
-      delta: '。',
-    });
-    await tickAt(facilitator, baseMs, 1495);
-    expect(spoken).toEqual([]);
-    await tickAt(facilitator, baseMs, 1895);
+    await jest.advanceTimersByTimeAsync(0);
+    await tickAt(facilitator, baseMs, 1136);
 
-    expect(spoken).toEqual([{ text: 'Second hand-off', atMs: baseMs + 1895 }]);
+    const sentAtMs = spoken.find((line) => line.text === 'Second hand-off')?.atMs;
+    expect(sentAtMs).toBeDefined();
+    expect(sentAtMs ?? -1).toBeGreaterThanOrEqual(baseMs + 1136);
+    expect(sentAtMs ?? -1).toBeLessThanOrEqual(baseMs + 1136 + 50);
   });
 
   it('does not hand off while a sentence is paused or continues speaking', async () => {

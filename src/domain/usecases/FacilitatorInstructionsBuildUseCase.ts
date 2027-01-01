@@ -9,16 +9,19 @@ const roleWithConfig = (config: FacilitatorConfig): string =>
 const SHARED_RULES =
   'ロボットかと聞かれたら、「はい、ロボットです」と答えてください。「次の質問を今すぐ一度だけ読み上げてください」と指示されたときだけ、その質問文を一度読み上げてください。質問が言い終わるまで答えず、相づちを言わないでください。名前を呼ばれただけのときや、話の途中の短い間では、返事も相づちもせず、質問や依頼を言い終わるまで待ってください。進行役の名前で呼ばれたときだけ短く答え、それ以外は黙ってください。';
 
-const japanTimeText = (atMs: number): string => {
+const japanClockText = (atMs: number): string => {
   const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
   const hour = japanTime.getUTCHours();
   const minutes = japanTime.getUTCMinutes();
   const minutesText = minutes === 0 ? '' : `${minutes}分`;
-  const timeText =
-    hour === 12 && minutes === 0
-      ? '正午'
-      : `${hour < 12 ? '午前' : '午後'}${hour % 12}時${minutesText}`;
-  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${timeText}`;
+  return hour === 12 && minutes === 0
+    ? '正午'
+    : `${hour < 12 ? '午前' : '午後'}${hour % 12}時${minutesText}`;
+};
+
+const japanTimeText = (atMs: number): string => {
+  const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
+  return `${japanTime.getUTCFullYear()}年${japanTime.getUTCMonth() + 1}月${japanTime.getUTCDate()}日${japanClockText(atMs)}`;
 };
 
 export const buildFacilitatorInstructions = (
@@ -29,7 +32,7 @@ export const buildFacilitatorInstructions = (
   const agenda = config.agenda.map((item) => item.title).join('、');
   const currentAgenda = config.agenda[currentAgendaIndex]?.title ?? 'なし';
   const nextAgenda = config.agenda[currentAgendaIndex + 1]?.title ?? 'なし';
-  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。次の議題は${nextAgenda}です。「次の議題は何ですか」と尋ねられたら、次の議題だけを答えてください。議題一覧の全体は答えないでください。「次の議題に進みましょう」のように議題を進める依頼を受けたときは、名前で呼ばれたときも声を出さず、指示された案内だけを読んでください。「次の議題は何ですか」という質問には、これまでどおり答えてください。`;
+  return `${roleWithConfig(config)}${SHARED_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。終了時刻を尋ねられたら、前置きを言わず、次の文をそのまま読んでください。「会議は${japanClockText(config.meetingEndAtMs)}までです。」議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。「今日の議題」「議題は何ですか」と尋ねられたら、議題一覧の議題を一つも省かず順に全部答えてください。「今の議題」「いま何の話をしていますか」と尋ねられたときだけ、現在の議題を答えてください。「今の」や「いま」を付けて尋ねられたときは、「議題は何ですか」を含んでいても、現在の議題だけを答えてください。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。次の議題は${nextAgenda}です。「次の議題は何ですか」と尋ねられたら、次の議題だけを答えてください。議題一覧の全体は答えないでください。「次の議題に進みましょう」のように議題を進める依頼を受けたときは、名前で呼ばれたときも声を出さず、指示された案内だけを読んでください。「次の議題は何ですか」という質問には、これまでどおり答えてください。`;
 };
 
 export const buildAgendaUpdateInstruction = (

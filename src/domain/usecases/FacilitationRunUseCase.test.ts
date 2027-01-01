@@ -396,15 +396,13 @@ describe('facilitation wait values measured in a live meeting', () => {
     return { useCase, spoken };
   };
 
-  it('speaks the next-item reply 600 ms after the voice stopped and not at 599 ms', async () => {
+  it('speaks the next-item reply at the first tick after the voice stopped, with no 600 ms wait', async () => {
     const { useCase, spoken } = buildRecording();
     useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');
     useCase.onParticipantWords(100);
     useCase.onSpeechEnded(0, 100);
-    await useCase.tick(100 + 599);
-    expect(spoken).toEqual([]);
-    await useCase.tick(100 + 600);
+    await useCase.tick(100);
     expect(spoken).toEqual(['handoff-b']);
   });
 
@@ -456,7 +454,7 @@ describe('facilitation wait values measured in a live meeting', () => {
     }
   });
 
-  it('holds the next-item reply during a 100 ms pause inside the customer speech', async () => {
+  it('holds the next-item reply during a 100 ms pause inside the customer speech and sends it at the final voice stop', async () => {
     const { useCase, spoken } = buildRecording();
     useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');
@@ -466,9 +464,7 @@ describe('facilitation wait values measured in a live meeting', () => {
     expect(spoken).toEqual([]);
     useCase.onParticipantWords(1700);
     useCase.onSpeechEnded(1800, 1800);
-    await useCase.tick(2400 - 1);
-    expect(spoken).toEqual([]);
-    await useCase.tick(2400);
+    await useCase.tick(1800);
     expect(spoken).toEqual(['handoff-b']);
   });
 

@@ -1095,7 +1095,7 @@ describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
     expect(spokenAt).toEqual([24230]);
   });
 
-  it('holds the next-item reply while the participant resumes, until 0.6 s after the new voice stop', async () => {
+  it('holds the next-item reply while the participant resumes, and sends it at the first tick after the new voice stop', async () => {
     const nowMs = { value: 22900 };
     const { session, useCase } = await startConsentWithListeners(nowMs);
     const spokenAt: number[] = [];
@@ -1151,7 +1151,7 @@ describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
     });
     await tickRange(useCase, nowMs, 24200, 25000);
 
-    expect(spokenAt).toEqual([24800]);
+    expect(spokenAt).toEqual([24200]);
   });
 });
 

@@ -373,15 +373,16 @@ It holds each line back so it does not talk over a participant:
 - The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
 - The closing waits for 0.7 seconds of quiet after the last participant speech, starts once the
   meeting end time has passed, and is not spoken while an answer is owed, a participant is
-  speaking, or the bot's voice is playing. After the bot's voice ends, the closing waits 0.6 seconds
+  speaking, or the bot's voice is playing. After the bot's voice ends, the closing waits 0.4 seconds
   when the bot's last answer ends a sentence, and 1.0 second otherwise. A short pause inside the
-  participant's speech or the bot's answer does not release it. If a participant starts speaking while the closing is playing, the closing
-  stops without an apology and is repeated in full at the next quiet moment; it counts as done
-  only after the full text has been spoken.
-- A next-item reply waits 0.2 seconds after the last transcript and at least 0.6 seconds after
-  the participant's voice stopped; a participant who resumes speaking holds it again. It is
-  not spoken while the participant is speaking, or while the bot's voice is playing or ended
-  less than 1.0 second earlier, including a short pause inside either one.
+  participant's speech or the bot's answer does not release it. If a participant starts speaking
+  while the closing is playing, the closing stops without an apology and is repeated in full at
+  the next quiet moment; it counts as done only after the full text has been spoken.
+- A next-item reply is sent at the first 50 millisecond tick after the participant's voice has
+  stopped and the transcript completes the request, with no extra wait after the voice stop. A
+  participant who resumes speaking holds it again. It is not spoken while the participant is
+  speaking, or while the bot's voice is playing or ended less than 1.0 second earlier, including
+  a short pause inside either one.
 An announcement or closing that is due is sent as soon as the quiet rule above holds, without
 waiting for the transcript settle period again. A line that is due while a participant starts
 speaking is not sent; it is sent at the next moment that has 1.5 seconds of quiet (0.7 seconds

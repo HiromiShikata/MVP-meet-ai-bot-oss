@@ -4,13 +4,12 @@ import { FacilitationSpeechDelivery } from './adapter-interfaces/VoiceAssistantS
 
 export const FACILITATION_QUIET_MS = 1500;
 export const REPLY_QUIET_MS = 200;
-export const REPLY_AFTER_VOICE_STOP_MS = 600;
 export const FACILITATION_TICK_MS = 50;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 export const QUEUED_LINE_AFTER_BOT_VOICE_MS = 1000;
 export const CLOSING_QUIET_MS = 700;
-export const CLOSING_AFTER_SENTENCE_VOICE_MS = 600;
+export const CLOSING_AFTER_SENTENCE_VOICE_MS = 400;
 const SENTENCE_END_PATTERN = /[。．！？!?.]$/u;
 
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
@@ -103,6 +102,7 @@ export class FacilitationRunUseCase {
   onSpeechStarted = (startedAtMs?: number): void => {
     this.participantSpeechActive = true;
     this.participantSpeechStartedAtMs = startedAtMs ?? null;
+    this.voiceStoppedAtMs = null;
   };
 
   onSpeechEnded = (
@@ -295,11 +295,8 @@ export class FacilitationRunUseCase {
       nowMs - Math.max(this.lastParticipantWordsAtMs, waitingSinceMs);
     if (wordlessForMs >= WORDLESS_VOICE_LIMIT_MS) return false;
     if (this.participantSpeechActive) return true;
-    if (nowMs - this.lastParticipantWordsAtMs < quietMs) return true;
-    return (
-      this.voiceStoppedAtMs !== null &&
-      nowMs - this.voiceStoppedAtMs < REPLY_AFTER_VOICE_STOP_MS
-    );
+    if (this.voiceStoppedAtMs !== null) return false;
+    return nowMs - this.lastParticipantWordsAtMs < quietMs;
   };
 
   private botVoiceGapMs = (line: QueuedLine): number =>

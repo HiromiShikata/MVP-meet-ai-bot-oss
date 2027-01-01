@@ -1143,6 +1143,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
     else if (
       this.inputSpeechStoppedAtMs !== null &&
+      isAgendaHandOffRequest(this.transcriptBuffer)
+    )
+      delay = 0;
+    else if (
+      this.inputSpeechStoppedAtMs !== null &&
       (decisive || finished) &&
       this.lastInputTranscriptAtMs !== null
     ) {
