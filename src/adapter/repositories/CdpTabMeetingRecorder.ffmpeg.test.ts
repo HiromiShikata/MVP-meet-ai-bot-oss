@@ -234,12 +234,15 @@ const replacePulseInputs = (
     replaced.splice(
       index + 1,
       2,
+      '-probesize',
+      '32',
+      '-analyzeduration',
+      '0',
       '-itsoffset',
       String(
         Number(originsSeconds[fifoIndex]) +
           (extraOffsetsSeconds[fifoIndex] ?? 0),
       ),
-      '-re',
       '-ar',
       '48000',
       '-ac',
@@ -279,6 +282,7 @@ const writeFifo = async (
   fifoPath: string,
   chunks: Array<{ data: Buffer; delayMs: number }>,
   writers: Set<ReturnType<typeof createWriteStream>>,
+  mayClose: Promise<void> = Promise.resolve(),
 ): Promise<void> => {
   const stream = createWriteStream(fifoPath);
   writers.add(stream);
@@ -287,6 +291,16 @@ const writeFifo = async (
   await Promise.race([once(stream, 'open').catch(() => undefined), closed]);
   const startedAt = Date.now();
   let writtenBytes = 0;
+  let mayCloseSettled = false;
+  const mayCloseCompletion = mayClose.then(
+    () => {
+      mayCloseSettled = true;
+    },
+    (error: unknown) => {
+      mayCloseSettled = true;
+      throw error;
+    },
+  );
   for (const chunk of chunks) {
     if (stream.destroyed) break;
     if (chunk.delayMs > 0)
@@ -301,9 +315,72 @@ const writeFifo = async (
       writtenBytes += data.length;
     }
   }
-  stream.end();
-  await closed;
+  try {
+    while (!stream.destroyed && !mayCloseSettled) {
+      const waitMs = startedAt + (writtenBytes / 2 / 48000) * 1000 - Date.now();
+      if (waitMs > 0)
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      if (stream.destroyed || mayCloseSettled) break;
+      stream.write(Buffer.alloc(1920));
+      writtenBytes += 1920;
+    }
+    await mayCloseCompletion;
+  } finally {
+    stream.end();
+    await closed;
+  }
 };
+
+const waitForAudioProgress = (
+  process: ChildProcess,
+  minimumOutTimeUs: number,
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    let progressOutput = '';
+    let latestOutTimeUs = -1;
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(
+        new Error(
+          `Timed out waiting for audio ffmpeg progress at ${minimumOutTimeUs} microseconds; latest was ${latestOutTimeUs}`,
+        ),
+      );
+    }, 60000);
+    const onData = (chunk: Buffer): void => {
+      progressOutput += chunk.toString();
+      const progressValues = [
+        ...progressOutput.matchAll(/out_time_us=(\d+)/g),
+      ].map((match) => Number(match[1]));
+      for (const match of progressOutput.matchAll(
+        /out_time=(\d+):(\d{2}):(\d+(?:\.\d+)?)/g,
+      ))
+        progressValues.push(
+          (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) *
+            1_000_000,
+        );
+      progressOutput = progressOutput.slice(-100);
+      latestOutTimeUs = Math.max(latestOutTimeUs, ...progressValues);
+      if (progressValues.some((outTimeUs) => outTimeUs >= minimumOutTimeUs)) {
+        cleanup();
+        resolve();
+      }
+    };
+    const onClose = (): void => {
+      cleanup();
+      reject(
+        new Error(
+          `Audio ffmpeg exited before reporting progress at ${minimumOutTimeUs} microseconds`,
+        ),
+      );
+    };
+    const cleanup = (): void => {
+      clearTimeout(timeout);
+      process.stderr?.off('data', onData);
+      process.off('close', onClose);
+    };
+    process.stderr?.on('data', onData);
+    process.once('close', onClose);
+  });
 
 type RecorderHarness = {
   directory: string;
@@ -373,10 +450,25 @@ const buildRealHarness = async (
       audioExited = new Promise<void>((resolve) => {
         process.once('close', () => resolve());
       });
+      const totalAudioBytes = audioChunks.reduce(
+        (total, chunk) => total + chunk.data.length,
+        0,
+      );
+      const minimumOutTimeUs = Math.floor(
+        (totalAudioBytes / 2 / 48000) * 1_000_000,
+      );
+      const mayClose = breakAudio
+        ? Promise.resolve()
+        : waitForAudioProgress(process, minimumOutTimeUs);
       if (breakAudio) void killOnceFileExists(process, args[args.length - 1]);
       audioFinished = Promise.all(
         fifoPaths.map((fifoPath) => {
-          const writerPromise = writeFifo(fifoPath, audioChunks, writers);
+          const writerPromise = writeFifo(
+            fifoPath,
+            audioChunks,
+            writers,
+            mayClose,
+          );
           writerPromises.push(writerPromise);
           return writerPromise;
         }),
@@ -605,7 +697,6 @@ describe('CdpTabMeetingRecorder real ffmpeg finalization', () => {
       await harness.recorder.start(outputPath);
       emitFrames(harness.cdp, frame);
       await harness.audioSpawned;
-      await new Promise((resolve) => setTimeout(resolve, 1200));
       await harness.audioFinished();
       await harness.recorder.stop();
       const probe = runCommand('ffprobe', [
