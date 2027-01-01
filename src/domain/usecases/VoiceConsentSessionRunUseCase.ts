@@ -37,7 +37,10 @@ import {
   VoiceCaptionRow,
 } from './VoiceAnswerParticipantDecideUseCase';
 import { ConversationRecorder } from './adapter-interfaces/ConversationRecorder';
-import { classifyConsentAnswer } from './VoiceConsentAnswerClassifyUseCase';
+import {
+  classifyConsentAnswer,
+  combinedConsentReply,
+} from './VoiceConsentAnswerClassifyUseCase';
 import { MeetSessionRepository } from './adapter-interfaces/MeetSessionRepository';
 import { MeetParticipantDirectory } from './adapter-interfaces/MeetParticipantDirectory';
 import {
@@ -527,7 +530,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         }
         const acceptedReply =
           question === 'recording-and-transcription'
-            ? classifiedAnswer.recording
+            ? combinedConsentReply(classifiedAnswer)
             : classifiedAnswer.transcription;
         answer = await this.attributeAnswer(
           reply,
@@ -582,7 +585,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     const answer = classifyConsentAnswer(utterance, question);
     const reply =
       question === 'recording-and-transcription'
-        ? answer.recording
+        ? combinedConsentReply(answer)
         : answer.transcription;
     if (reply === 'refused') return 'refused';
     if (reply === 'ok' && participant === 'external') return 'ok';

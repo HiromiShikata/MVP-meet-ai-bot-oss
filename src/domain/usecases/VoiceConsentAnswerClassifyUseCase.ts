@@ -35,6 +35,9 @@ export const classifyConsentAnswer = (
         text,
       )) &&
     !recordingRefused;
+  const recordingOnly =
+    /録画.{0,6}(だけ|のみ)/.test(text) ||
+    (/録画は/.test(text) && !/^(はい|ええ|うん)|お願い|どうぞ|了解/.test(text));
   const transcriptionApproved =
     /文字起こし.{0,12}(大丈夫|お願いします|して|どうぞ|許可|よい|良い|ok|オーケー)/i.test(
       text,
@@ -59,10 +62,17 @@ export const classifyConsentAnswer = (
         : 'unclear',
     transcription: transcriptionRefused
       ? 'refused'
-      : transcriptionApproved || recordingApproved
+      : transcriptionApproved || (recordingApproved && !recordingOnly)
         ? 'ok'
-        : recordingRefused
-          ? 'unclear'
-          : 'unclear',
+        : 'unclear',
   };
+};
+
+export const combinedConsentReply = (
+  answer: VoiceConsentAnswer,
+): VoiceConsentAnswer['recording'] => {
+  if (answer.recording === 'refused' || answer.transcription === 'refused')
+    return 'refused';
+  if (answer.recording === 'ok' && answer.transcription === 'ok') return 'ok';
+  return 'unclear';
 };

@@ -121,6 +121,18 @@ describe('classifyConsentAnswer realistic phrasings', () => {
       transcription: 'ok',
     },
     {
+      utterance: '録画だけお願いします',
+      question: 'recording-and-transcription',
+      recording: 'ok',
+      transcription: 'unclear',
+    },
+    {
+      utterance: '録画は大丈夫です',
+      question: 'recording-and-transcription',
+      recording: 'ok',
+      transcription: 'unclear',
+    },
+    {
       utterance: '録画はOKですが文字起こしはだめです',
       question: 'recording-and-transcription',
       recording: 'ok',
