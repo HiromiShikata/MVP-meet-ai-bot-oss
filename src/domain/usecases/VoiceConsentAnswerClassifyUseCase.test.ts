@@ -82,3 +82,57 @@ describe('classifyConsentAnswer', () => {
     },
   );
 });
+
+describe('classifyConsentAnswer realistic phrasings', () => {
+  it.each<{
+    utterance: string;
+    question: 'recording-and-transcription' | 'transcription';
+    recording: VoiceConsentAnswer['recording'];
+    transcription: VoiceConsentAnswer['transcription'];
+  }>([
+    {
+      utterance: 'はい、お願いします',
+      question: 'recording-and-transcription',
+      recording: 'ok',
+      transcription: 'ok',
+    },
+    {
+      utterance: '録画は控えていただけますか',
+      question: 'recording-and-transcription',
+      recording: 'refused',
+      transcription: 'unclear',
+    },
+    {
+      utterance: '文字起こしだけなら大丈夫です',
+      question: 'recording-and-transcription',
+      recording: 'refused',
+      transcription: 'ok',
+    },
+    {
+      utterance: '録画も文字起こしも結構です',
+      question: 'recording-and-transcription',
+      recording: 'refused',
+      transcription: 'refused',
+    },
+    {
+      utterance: 'はい、文字起こしはお願いします',
+      question: 'transcription',
+      recording: 'unclear',
+      transcription: 'ok',
+    },
+    {
+      utterance: '文字起こしは控えていただけますか',
+      question: 'transcription',
+      recording: 'unclear',
+      transcription: 'refused',
+    },
+  ])(
+    '$utterance ($question) -> recording $recording, transcription $transcription',
+    ({ utterance, question, recording, transcription }) => {
+      expect(classifyConsentAnswer(utterance, question)).toEqual({
+        recording,
+        transcription,
+      });
+    },
+  );
+});

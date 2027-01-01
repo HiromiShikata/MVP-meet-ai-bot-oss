@@ -1746,6 +1746,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
 describe('isStopRecordingRequest', () => {
   it.each([
     ['録画を止めてください', true],
+    ['やっぱり録画を止めてください', true],
     ['録画を停止してください', true],
     ['録画をやめて', true],
     ['文字起こしを止めてください', true],

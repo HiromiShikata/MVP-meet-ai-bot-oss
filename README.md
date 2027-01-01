@@ -364,6 +364,13 @@ after the later of the voice stop and the transcript; a partial or unclear answe
 until the next quiet moment. The bot introduces itself with the facilitator name and company from
 `--facilitator-config` and says it is a robot when asked. The voice session
 uses a duration-based cost estimate, not a provider-enforced spending cap.
+
+Measured on commit a84db0b in internal meetings, before the changes that followed, the time from the end
+of a participant's voice to the start of the bot's voice was: answers 1.62 to 2.83 seconds; a request to
+move to the next item 2.45 seconds; consent accepted 2.53 seconds; recording refused 3.35 seconds;
+transcription accepted 4.89 seconds; both refused 2.95 seconds; a request to stop the recording during
+the meeting 3.43 seconds. The closing started 1.82 seconds after the scheduled end, and the recording ended
+1.84 to 2.16 seconds after the last participant left.
 The facilitator runs the timeline from `--facilitator-config` during the meeting: it
 greets before the consent question, waits until `meetingStartAtMs` before joining,
 announces the remaining time `timeAnnouncementMinutesBeforeEnd` minutes before the end
@@ -372,6 +379,8 @@ next item (「次の議題」「次へ」), and reads the closing at the end. Th
 「おはようございます。本日の進行を担当します。」 when the meeting starts from 05:00 to 09:59 in Japan
 time, 「こんばんは。本日の進行を担当します。」 from 18:00 to 04:59, and
 「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces all three.
+A configured `voice` and configured `lines` replace the default wording only; the timing and rules below apply
+to the configured wording unchanged, and a line that is not configured keeps the default wording.
 It holds each line back so it does not talk over a participant:
 - The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
 - The closing waits for 0.7 seconds of quiet after the last participant speech, starts once the
