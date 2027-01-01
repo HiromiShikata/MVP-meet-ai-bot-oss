@@ -499,7 +499,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           continue;
         if (
           reply.reply === 'refused' ||
-          classifiedAnswer.recording === 'refused'
+          classifiedAnswer.recording === 'refused' ||
+          (question === 'recording-and-transcription' &&
+            classifiedAnswer.transcription === 'refused')
         ) {
           event = {
             kind: 'reply',

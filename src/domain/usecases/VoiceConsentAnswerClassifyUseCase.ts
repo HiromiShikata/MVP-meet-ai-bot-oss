@@ -23,7 +23,7 @@ export const classifyConsentAnswer = (
   const transcriptionRefused =
     (/録画.{0,8}(も|と).{0,8}(文字起こし|録音|議事録)/.test(text) &&
       /録画.{0,12}(結構|なし|不要|しない|無理|嫌|困|勘弁|遠慮)/.test(text)) ||
-    /文字起こし.{0,12}(結構|なし|不要|しない|無理|嫌|困|勘弁|遠慮|控え|避け|だめ|ダメ|駄目|不可|拒否)/.test(
+    /文字起こし.{0,12}(結構|なし|不要|しない|無理|嫌|困|勘弁|遠慮|控え|避け|だめ|ダメ|駄目|不可|拒否|いりませ|いらない)/.test(
       text,
     );
   const recordingApproved =

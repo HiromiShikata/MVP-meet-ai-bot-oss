@@ -403,6 +403,41 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
     ]);
   });
 
+  it.each([
+    { utterance: '録画は大丈夫です。文字起こしはいりません' },
+    { utterance: 'はい、録画はOKですが文字起こしはだめです' },
+  ])(
+    'starts no recording and grants no transcription when recording is accepted but transcription is refused: $utterance',
+    async ({ utterance }) => {
+      const session = new FakeSession();
+      const recorder = { start: jest.fn(async () => undefined) };
+      const conversationRecorder = {
+        noteCaption: () => undefined,
+        noteSpeech: () => undefined,
+        noteRecordingStarted: () => undefined,
+        grantConsent: jest.fn(async () => undefined),
+        discard: async () => undefined,
+        flush: async () => undefined,
+      };
+      session.replies = [{ reply: 'ok', utterance, atMs: 1100 }];
+      const useCase = run(session, [], {
+        recorder,
+        conversationRecorder,
+        captions: [{ speaker: 'Guest Taro', text: utterance }],
+      });
+
+      await expect(useCase.requestRecordingConsent()).resolves.toBe(
+        'not-granted',
+      );
+      expect(recorder.start).not.toHaveBeenCalled();
+      expect(conversationRecorder.grantConsent).not.toHaveBeenCalled();
+      expect(session.spoken).toEqual([
+        RECORDING_CONSENT_QUESTION,
+        '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+      ]);
+    },
+  );
+
   it('does not close the meeting until the refusal farewell has finished speaking', async () => {
     const order: string[] = [];
     const session = new FakeSession();
