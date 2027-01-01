@@ -103,7 +103,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
     expect(instructionSends(transport)).toHaveLength(1);
   });
 
-  it('holds a facilitation line while the customer is speaking and sends it at the next quiet moment', async () => {
+  it('holds a facilitation line only while the customer is speaking and sends it at the next poll after the customer stops', async () => {
     const { transport, repository } = await buildOpenRepository();
     transport.handler?.({ type: 'local.input_speech.started' });
     void repository.speak('Next item, please.', 'facilitation-line');
@@ -114,9 +114,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
     expect(instructionSends(transport)).toHaveLength(0);
 
     transport.handler?.({ type: 'local.input_speech.stopped' });
-    await jest.advanceTimersByTimeAsync(1499);
+    await jest.advanceTimersByTimeAsync(49);
     expect(instructionSends(transport)).toHaveLength(0);
-    await jest.advanceTimersByTimeAsync(51);
+    await jest.advanceTimersByTimeAsync(1);
     expect(instructionSends(transport)).toHaveLength(1);
   });
 

@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
-import {
-  FACILITATION_QUIET_MS,
-  isAgendaHandOffRequest,
-} from '../../domain/usecases/FacilitationRunUseCase';
+import { isAgendaHandOffRequest } from '../../domain/usecases/FacilitationRunUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
@@ -368,10 +365,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     }, SPEECH_START_TIMEOUT_MS);
   };
 
-  private isFacilitationSendQuiet = (): boolean =>
-    !this.inputSpeechActive &&
-    (this.inputSpeechStoppedAtMs === null ||
-      Date.now() - this.inputSpeechStoppedAtMs >= FACILITATION_QUIET_MS);
+  private isFacilitationSendQuiet = (): boolean => !this.inputSpeechActive;
 
   private scheduleFacilitationSendRetry = (): void => {
     if (this.facilitationSendRetryTimer !== null) return;

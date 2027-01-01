@@ -371,10 +371,11 @@ time, 「こんばんは。本日の進行を担当します。」 from 18:00 to
 「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces all three.
 It holds each line back so it does not talk over a participant:
 - The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
-- The closing waits for 1.5 seconds of quiet after the last speech, starts once the meeting
-  end time has passed, and is not spoken while an answer is owed, a participant is speaking,
-  or the bot's voice is playing or ended less than 1.0 second earlier, including a short pause
-  inside either one. If a participant starts speaking while the closing is playing, the closing
+- The closing waits for 0.7 seconds of quiet after the last participant speech, starts once the
+  meeting end time has passed, and is not spoken while an answer is owed, a participant is
+  speaking, or the bot's voice is playing. After the bot's voice ends, the closing waits 0.6 seconds
+  when the bot's last answer ends a sentence, and 1.0 second otherwise. A short pause inside the
+  participant's speech or the bot's answer does not release it. If a participant starts speaking while the closing is playing, the closing
   stops without an apology and is repeated in full at the next quiet moment; it counts as done
   only after the full text has been spoken.
 - A next-item reply waits 0.2 seconds after the last transcript and at least 0.6 seconds after
@@ -383,7 +384,8 @@ It holds each line back so it does not talk over a participant:
   less than 1.0 second earlier, including a short pause inside either one.
 An announcement or closing that is due is sent as soon as the quiet rule above holds, without
 waiting for the transcript settle period again. A line that is due while a participant starts
-speaking is not sent; it is sent at the next moment that has 1.5 seconds of quiet.
+speaking is not sent; it is sent at the next moment that has 1.5 seconds of quiet (0.7 seconds
+of quiet for the closing).
 Every facilitation line sent is recorded in the voice session event log as
 `local.facilitation_speech.sent`, with its text, its delivery kind, and the time it was sent.
 The facilitator checks the conversation every 50 milliseconds. It never posts in chat.

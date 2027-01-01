@@ -9,6 +9,9 @@ export const FACILITATION_TICK_MS = 50;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 export const QUEUED_LINE_AFTER_BOT_VOICE_MS = 1000;
+export const CLOSING_QUIET_MS = 700;
+export const CLOSING_AFTER_SENTENCE_VOICE_MS = 600;
+const SENTENCE_END_PATTERN = /[。．！？!?.]$/u;
 
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
 const NEXT_ITEM_REFERENCE = '(?:次の(?:議題|話題|項目)|次へ|次に)';
@@ -192,7 +195,7 @@ export class FacilitationRunUseCase {
         this.closingQueued = true;
         this.queueAnnouncement(
           this.options.config.closingText,
-          FACILITATION_QUIET_MS,
+          CLOSING_QUIET_MS,
           'facilitation-closing',
         );
       }
@@ -299,6 +302,16 @@ export class FacilitationRunUseCase {
     );
   };
 
+  private botVoiceGapMs = (line: QueuedLine): number =>
+    line.delivery === 'facilitation-closing' && this.lastBotAnswerEndsSentence()
+      ? CLOSING_AFTER_SENTENCE_VOICE_MS
+      : QUEUED_LINE_AFTER_BOT_VOICE_MS;
+
+  private lastBotAnswerEndsSentence = (): boolean => {
+    const last = [...this.selfSpokenTexts.values()].at(-1);
+    return last !== undefined && SENTENCE_END_PATTERN.test(last.text.trim());
+  };
+
   private flush = async (nowMs: number): Promise<void> => {
     const line = this.queue[0];
     if (line === undefined) {
@@ -311,7 +324,7 @@ export class FacilitationRunUseCase {
     if (line.waitsForOwedAnswer && this.isAnswerOwed(nowMs)) return;
     if (
       this.botVoiceEndedAtMs !== null &&
-      nowMs - this.botVoiceEndedAtMs < QUEUED_LINE_AFTER_BOT_VOICE_MS
+      nowMs - this.botVoiceEndedAtMs < this.botVoiceGapMs(line)
     )
       return;
     const holding = line.waitsForOwedAnswer

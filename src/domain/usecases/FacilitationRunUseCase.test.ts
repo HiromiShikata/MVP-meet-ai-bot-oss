@@ -1,5 +1,7 @@
 import {
   ANSWER_WAIT_MS,
+  CLOSING_AFTER_SENTENCE_VOICE_MS,
+  CLOSING_QUIET_MS,
   QUEUED_LINE_AFTER_BOT_VOICE_MS,
   FACILITATION_QUIET_MS,
   REPLY_QUIET_MS,
@@ -112,9 +114,9 @@ describe('FacilitationRunUseCase', () => {
     releasePlayback();
     await firstSpeech;
 
-    await useCase.tick(6000 + FACILITATION_QUIET_MS - 1);
+    await useCase.tick(6000 + CLOSING_QUIET_MS - 1);
     expect(spoken).toEqual(['handoff-b']);
-    await useCase.tick(6000 + FACILITATION_QUIET_MS);
+    await useCase.tick(6000 + CLOSING_QUIET_MS);
 
     expect(spoken).toEqual([
       'handoff-b',
@@ -320,6 +322,9 @@ describe('waitUntilFacilitatorStart', () => {
 describe('facilitation timing contract', () => {
   it('exports the quiet periods and the CLI tick interval', () => {
     expect(FACILITATION_QUIET_MS).toBe(1500);
+    expect(CLOSING_QUIET_MS).toBe(700);
+    expect(CLOSING_AFTER_SENTENCE_VOICE_MS).toBe(600);
+    expect(QUEUED_LINE_AFTER_BOT_VOICE_MS).toBe(1000);
     expect(REPLY_QUIET_MS).toBe(200);
     expect(REPLY_AFTER_VOICE_STOP_MS).toBe(600);
     expect(FACILITATION_TICK_MS).toBe(50);
@@ -378,13 +383,40 @@ describe('facilitation wait values measured in a live meeting', () => {
     expect(spoken).toEqual(['handoff-b']);
   });
 
-  it('speaks the closing 1.5 s after the last speech and not at 1.499 s', async () => {
+  it('speaks the closing 700 ms after the last customer speech and not at 699 ms', async () => {
     const { useCase, spoken } = buildClosing();
     useCase.onSpeechActivity(2000);
-    await useCase.tick(2000 + 1499);
+    await useCase.tick(2000 + CLOSING_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + 1500);
+    await useCase.tick(2000 + CLOSING_QUIET_MS);
     expect(spoken).toEqual(['closing']);
+  });
+
+  it('speaks the closing after the bot voice ends 600 ms after a sentence end and 1000 ms mid-sentence', async () => {
+    const cases = [
+      {
+        answer: 'ありがとうございました。',
+        gapMs: CLOSING_AFTER_SENTENCE_VOICE_MS,
+      },
+      {
+        answer: '次の議題に進みますので',
+        gapMs: QUEUED_LINE_AFTER_BOT_VOICE_MS,
+      },
+    ];
+    for (const { answer, gapMs } of cases) {
+      const { useCase, spoken } = buildClosing();
+      useCase.onBotVoiceStarted();
+      useCase.onSelfSpokenText({
+        speechId: 'bot-1',
+        startedAtMs: 1500,
+        text: answer,
+      });
+      useCase.onBotVoiceEnded(2000);
+      await useCase.tick(2000 + gapMs - 1);
+      expect(spoken).toEqual([]);
+      await useCase.tick(2000 + gapMs);
+      expect(spoken).toEqual(['closing']);
+    }
   });
 
   it('holds the next-item reply during a 100 ms pause inside the customer speech', async () => {
@@ -428,9 +460,9 @@ describe('facilitation wait values measured in a live meeting', () => {
     await useCase.tick(2700);
     expect(spoken).toEqual([]);
     useCase.onSpeechEnded(3000, 3000);
-    await useCase.tick(4500 - 1);
+    await useCase.tick(3000 + CLOSING_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(4500);
+    await useCase.tick(3000 + CLOSING_QUIET_MS);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -469,14 +501,14 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     return { useCase, spoken };
   };
 
-  it('speaks the closing after a 1.5 s quiet period and not before', async () => {
+  it('speaks the closing after a 700 ms quiet period and not before', async () => {
     const { useCase, spoken } = buildClosing();
     useCase.onSpeechActivity(2000);
     await useCase.tick(2000);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + FACILITATION_QUIET_MS - 1);
+    await useCase.tick(2000 + CLOSING_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + FACILITATION_QUIET_MS);
+    await useCase.tick(2000 + CLOSING_QUIET_MS);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -510,9 +542,9 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     await useCase.tick(3000);
     expect(spoken).toEqual([]);
     useCase.onSpeechEnded(3000, 3000);
-    await useCase.tick(3000 + FACILITATION_QUIET_MS - 1);
+    await useCase.tick(3000 + CLOSING_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(3000 + FACILITATION_QUIET_MS);
+    await useCase.tick(3000 + CLOSING_QUIET_MS);
     expect(spoken).toEqual(['closing']);
   });
 
