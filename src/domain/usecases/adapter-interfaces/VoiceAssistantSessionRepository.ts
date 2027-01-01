@@ -1,6 +1,7 @@
 import { VoiceSpeech } from '../../entities/VoiceSpeech';
 import { VoiceConsentReply } from '../../entities/VoiceConsentReply';
 import { VoiceConsentQuestion } from '../../entities/VoiceConsentRecord';
+import { FacilitatorVoice } from '../../entities/FacilitatorVoice';
 
 export type VoiceConsentReplyEvent = {
   reply: VoiceConsentReply;
@@ -20,7 +21,10 @@ export type VoiceSpeechDelivery =
   'always' | 'unless-participant-answers' | FacilitationSpeechDelivery;
 
 export interface VoiceAssistantSessionRepository {
-  open: (input: { instructions: string }) => Promise<void>;
+  open: (input: {
+    instructions: string;
+    voice?: FacilitatorVoice;
+  }) => Promise<void>;
   startReAsk(): void;
   participantSpokeSinceReAskStarted(): boolean;
   speak: (text: string, delivery?: VoiceSpeechDelivery) => Promise<void>;

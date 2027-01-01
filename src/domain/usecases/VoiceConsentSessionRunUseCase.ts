@@ -67,6 +67,28 @@ export const RECORDING_CONSENT_QUESTION =
 export const TRANSCRIPTION_CONSENT_QUESTION =
   'では文字起こしはよろしいでしょうか？';
 
+const configuredLine = (
+  config: FacilitatorConfig | null | undefined,
+  sceneKey:
+    | 'consentBoth'
+    | 'consentTranscriptOnly'
+    | 'grantedBoth'
+    | 'grantedTranscriptOnly'
+    | 'refusedBoth'
+    | 'notHeard'
+    | 'stopRequested',
+  fallback: string,
+): string => {
+  const text = config?.spokenLines?.[sceneKey];
+  return text !== undefined && text.trim() !== '' ? text : fallback;
+};
+
+const normalizeQuestionGuardText = (text: string): string =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}\s]/gu, '');
+
 type QuestionOutcome =
   'ok' | 'refused' | 'both-refused' | 'undecided' | 'stopped';
 
@@ -180,6 +202,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       instructions: this.options.agenda
         ? `${instructions}\n今日の議題: ${this.options.agenda}`
         : instructions,
+      ...(this.options.facilitator?.voice === undefined
+        ? {}
+        : { voice: this.options.facilitator.voice }),
     });
     if (this.options.recorder?.prepare) await this.options.recorder.prepare();
     this.options.session.listenForUtterances(this.handleUtterance);
@@ -199,7 +224,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       await this.waitForCaptionObservation(captionWait);
     const recording = await this.askQuestion(
       'recording-and-transcription',
-      RECORDING_CONSENT_QUESTION,
+      configuredLine(
+        this.options.facilitator,
+        'consentBoth',
+        RECORDING_CONSENT_QUESTION,
+      ),
     );
     await greetingSpeech;
     if (recording === 'ok') {
@@ -219,7 +248,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         ]);
         if (!failedAtOnce)
           acknowledgement = this.options.session.speak(
-            'ありがとうございます。では開始させていただきます。',
+            configuredLine(
+              this.options.facilitator,
+              'grantedBoth',
+              'ありがとうございます。では開始させていただきます。',
+            ),
           );
         await recordingStart;
         this.options.conversationRecorder?.noteRecordingStarted(
@@ -231,7 +264,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         this.options.log(`Recording start failed: ${String(error)}`);
         await this.options.session.speak(
           acknowledgement === null
-            ? 'ありがとうございます。では文字起こしだけ開始させていただきます。'
+            ? configuredLine(
+                this.options.facilitator,
+                'grantedTranscriptOnly',
+                'ありがとうございます。では文字起こしだけ開始させていただきます。',
+              )
             : '申し訳ありません。録画は開始できませんでした。文字起こしだけ開始させていただきます。',
         );
         await this.options.conversationRecorder?.grantConsent();
@@ -248,22 +285,32 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     if (recording === 'both-refused') {
       if (!this.mustStop() && !this.stopRequested)
         await this.options.session.speak(
-          '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+          configuredLine(
+            this.options.facilitator,
+            'refusedBoth',
+            '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+          ),
         );
       await this.discardConversationLog();
       return this.finishNotGranted();
     }
     if (this.mustStop()) return this.finishNotGranted();
-    if (recording !== 'refused') {
-      return this.finishNotGranted();
-    }
+    if (recording !== 'refused') return this.finishNotGranted();
     const transcription = await this.askQuestion(
       'transcription',
-      TRANSCRIPTION_CONSENT_QUESTION,
+      configuredLine(
+        this.options.facilitator,
+        'consentTranscriptOnly',
+        TRANSCRIPTION_CONSENT_QUESTION,
+      ),
     );
     if (transcription === 'ok' && !this.mustStop()) {
       await this.options.session.speak(
-        'ありがとうございます。では文字起こしだけ開始させていただきます。',
+        configuredLine(
+          this.options.facilitator,
+          'grantedTranscriptOnly',
+          'ありがとうございます。では文字起こしだけ開始させていただきます。',
+        ),
       );
       await this.options.conversationRecorder?.grantConsent();
       this.consentActive = true;
@@ -272,7 +319,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     }
     if (!this.mustStop() && !this.stopRequested)
       await this.options.session.speak(
-        '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+        configuredLine(
+          this.options.facilitator,
+          'refusedBoth',
+          '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+        ),
       );
     await this.discardConversationLog();
     return this.finishNotGranted();
@@ -330,7 +381,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     this.options.log('Recording stopped by voice.');
     this.stopSpeech = this.options.session
       .speak(
-        '承知いたしました。録画と文字起こしを止めて、これまでの記録も削除いたします。',
+        configuredLine(
+          this.options.facilitator,
+          'stopRequested',
+          '承知いたしました。録画と文字起こしを止めて、これまでの記録も削除いたします。',
+        ),
       )
       .catch((error) => {
         this.options.log(`Stop response failed: ${String(error)}`);
@@ -386,7 +441,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     let questionDeferred = false;
     const reAsk = async (): Promise<void> => {
       await this.options.session.speak(
-        'すみません、もう一度お伺いしてもよろしいでしょうか？',
+        configuredLine(
+          this.options.facilitator,
+          'notHeard',
+          'すみません、もう一度お伺いしてもよろしいでしょうか？',
+        ),
         'unless-participant-answers',
       );
       questionOwed =
@@ -424,6 +483,20 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           reply.utterance,
           question,
         );
+        const normalizedReply = normalizeQuestionGuardText(reply.utterance);
+        const normalizedQuestion = normalizeQuestionGuardText(text);
+        const normalizedNotHeard = normalizeQuestionGuardText(
+          configuredLine(
+            this.options.facilitator,
+            'notHeard',
+            'すみません、もう一度お伺いしてもよろしいでしょうか？',
+          ),
+        );
+        if (
+          normalizedReply === normalizedQuestion ||
+          normalizedReply === normalizedNotHeard
+        )
+          continue;
         if (
           reply.reply === 'refused' ||
           classifiedAnswer.recording === 'refused'
