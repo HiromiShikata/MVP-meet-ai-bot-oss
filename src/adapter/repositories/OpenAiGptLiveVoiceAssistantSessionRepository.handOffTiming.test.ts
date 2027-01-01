@@ -60,11 +60,13 @@ const wire = (repository: OpenAiGptLiveVoiceAssistantSessionRepository) => {
   });
   repository.listenForSpeech((speech) => {
     if (speech.speakerRole !== 'participant') return;
-    if (speech.completed) facilitator.onSpeechEnded(speech.startedAtMs);
-    else {
-      facilitator.onSpeechStarted();
-      if (speech.text !== '') facilitator.onParticipantWords(Date.now());
-    }
+    if (speech.completed)
+      facilitator.onSpeechEnded(
+        speech.startedAtMs,
+        speech.text === '' ? speech.startedAtMs : null,
+      );
+    else if (speech.text === '') facilitator.onSpeechStarted();
+    else facilitator.onParticipantWords(Date.now());
   });
   repository.listenForUtterances(({ utterance }) => {
     facilitator.onUtterance(utterance);
@@ -113,7 +115,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
     jest.useRealTimers();
   });
 
-  it('requests the next agenda line within 1.5 seconds of the measured voice end', async () => {
+  it('requests the next agenda line 0.4 s after the last transcript and not before 0.9 s after the measured voice end', async () => {
     const { transport, facilitator, spoken } = await buildMeeting();
     const baseMs = 10_000;
     send(transport, baseMs, -1189, { type: 'local.input_speech.started' });
@@ -142,9 +144,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
       delta: '。',
     });
     await tickAt(facilitator, baseMs, 1495);
+    expect(spoken).toEqual([]);
+    await tickAt(facilitator, baseMs, 1895);
 
-    expect(spoken).toEqual([{ text: 'Second hand-off', atMs: baseMs + 1436 }]);
-    expect(spoken[0]?.atMs).toBeLessThanOrEqual(baseMs + 1500);
+    expect(spoken).toEqual([{ text: 'Second hand-off', atMs: baseMs + 1895 }]);
   });
 
   it('does not hand off while a sentence is paused or continues speaking', async () => {

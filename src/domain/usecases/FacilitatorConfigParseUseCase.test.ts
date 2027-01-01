@@ -51,6 +51,41 @@ describe('parseFacilitatorConfig', () => {
   });
 
   it.each([
+    [
+      '08:59 in Japan time',
+      '2027-01-09T23:59:00Z',
+      'おはようございます。本日の進行を担当します。',
+    ],
+    [
+      '09:59 in Japan time',
+      '2027-01-10T00:59:00Z',
+      'おはようございます。本日の進行を担当します。',
+    ],
+    [
+      '10:00 in Japan time',
+      '2027-01-10T01:00:00Z',
+      'こんにちは。本日の進行を担当します。',
+    ],
+  ])(
+    'chooses the default greeting by the start time in Japan time (%s)',
+    (_label, meetingStartAt, expectedGreeting) => {
+      expect(parse({ ...validRaw, meetingStartAt }).greetingText).toBe(
+        expectedGreeting,
+      );
+    },
+  );
+
+  it('keeps an explicit greetingText when the meeting starts before 10:00 in Japan time', () => {
+    expect(
+      parse({
+        ...validRaw,
+        meetingStartAt: '2027-01-10T00:59:00Z',
+        greetingText: '開始します。',
+      }).greetingText,
+    ).toBe('開始します。');
+  });
+
+  it.each([
     ['not an object', 'x', 'must be a JSON object'],
     ['missing name', { ...validRaw, facilitatorName: '' }, 'facilitatorName'],
     ['missing company', { ...validRaw, companyName: undefined }, 'companyName'],

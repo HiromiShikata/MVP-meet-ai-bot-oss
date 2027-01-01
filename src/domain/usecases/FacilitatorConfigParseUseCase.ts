@@ -119,6 +119,18 @@ const parseNameList = (
   });
 };
 
+const JAPAN_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
+const MORNING_GREETING_BEFORE_JST_HOUR = 10;
+
+const defaultGreetingText = (meetingStartAtMs: number): string => {
+  const japanHour = new Date(
+    meetingStartAtMs + JAPAN_UTC_OFFSET_MS,
+  ).getUTCHours();
+  return japanHour < MORNING_GREETING_BEFORE_JST_HOUR
+    ? 'おはようございます。本日の進行を担当します。'
+    : 'こんにちは。本日の進行を担当します。';
+};
+
 export const parseFacilitatorConfig = (
   raw: unknown,
   botImageFileRepository: BotImageFileRepository,
@@ -162,7 +174,7 @@ export const parseFacilitatorConfig = (
     greetingText: parseOptionalString(
       record,
       'greetingText',
-      'こんにちは。本日の進行を担当します。',
+      defaultGreetingText(meetingStartAtMs),
     ),
     closingText: parseOptionalString(
       record,

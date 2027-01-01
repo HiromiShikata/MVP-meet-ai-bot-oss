@@ -996,6 +996,175 @@ describe('VoiceConsentSessionRunUseCase answer attribution', () => {
   });
 });
 
+describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
+  const nextItemFacilitator: FacilitatorConfig = {
+    ...internalFacilitator,
+    greetingText: '',
+    closingText: 'Closing',
+    meetingStartAtMs: 0,
+    meetingEndAtMs: 30 * 60000,
+    timeAnnouncementMinutesBeforeEnd: [],
+    agenda: [
+      { title: 'First item', handOffText: 'First hand-off' },
+      { title: 'Second item', handOffText: 'Second hand-off' },
+    ],
+  };
+
+  const startConsentWithListeners = async (nowMs: { value: number }) => {
+    const session = new FakeSession();
+    session.waitForConsentReply = () => new Promise(() => undefined);
+    const useCase = run(session, [], {
+      now: () => nowMs.value,
+      sleep: async () => undefined,
+      captions: [],
+      facilitator: nextItemFacilitator,
+    });
+    void useCase.requestRecordingConsent();
+    for (let i = 0; i < 50 && session.speechListener === null; i++)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    if (session.speechListener === null || session.listener === null)
+      throw new Error('speech listeners were not registered');
+    return { session, useCase };
+  };
+
+  const tickRange = async (
+    useCase: VoiceConsentSessionRunUseCase,
+    nowMs: { value: number },
+    fromMs: number,
+    toMs: number,
+  ): Promise<void> => {
+    for (let t = fromMs; t <= toMs; t += 50) {
+      nowMs.value = t;
+      await useCase.tickFacilitation();
+    }
+  };
+
+  it('sends the next-item reply 0.4 s after the last transcript, with the voice stop taken only from the stop event', async () => {
+    const nowMs = { value: 22900 };
+    const { session, useCase } = await startConsentWithListeners(nowMs);
+    const spokenAt: number[] = [];
+    session.onSpeak = (text) => {
+      if (text === 'Second hand-off') spokenAt.push(nowMs.value);
+    };
+
+    nowMs.value = 22900;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 22900,
+      completed: false,
+    });
+    nowMs.value = 23000;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '次の',
+      startedAtMs: 22900,
+      completed: false,
+    });
+    nowMs.value = 23362;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 23362,
+      completed: true,
+    });
+    nowMs.value = 23929;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '次の議題に進みましょう',
+      startedAtMs: 22900,
+      completed: false,
+    });
+    nowMs.value = 24230;
+    session.listener?.({
+      utterance: '次の議題に進みましょう',
+    } as VoiceUtterance);
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '次の議題に進みましょう',
+      startedAtMs: 22900,
+      completed: true,
+    });
+    await tickRange(useCase, nowMs, 24230, 24400);
+
+    expect(spokenAt).toEqual([24330]);
+  });
+
+  it('holds the next-item reply while the participant resumes, until 0.9 s after the new voice stop', async () => {
+    const nowMs = { value: 22900 };
+    const { session, useCase } = await startConsentWithListeners(nowMs);
+    const spokenAt: number[] = [];
+    session.onSpeak = (text) => {
+      if (text === 'Second hand-off') spokenAt.push(nowMs.value);
+    };
+
+    nowMs.value = 22900;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 22900,
+      completed: false,
+    });
+    nowMs.value = 23362;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 23362,
+      completed: true,
+    });
+    nowMs.value = 23929;
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '次の議題に進みましょう',
+      startedAtMs: 22900,
+      completed: false,
+    });
+    nowMs.value = 24230;
+    session.listener?.({
+      utterance: '次の議題に進みましょう',
+    } as VoiceUtterance);
+    session.speechListener?.({
+      speechId: 'turn-1',
+      speakerRole: 'participant',
+      text: '次の議題に進みましょう',
+      startedAtMs: 22900,
+      completed: true,
+    });
+    await tickRange(useCase, nowMs, 24230, 24280);
+
+    nowMs.value = 24300;
+    session.speechListener?.({
+      speechId: 'turn-2',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 24300,
+      completed: false,
+    });
+    await tickRange(useCase, nowMs, 24300, 24550);
+    expect(spokenAt).toEqual([]);
+
+    nowMs.value = 24600;
+    session.speechListener?.({
+      speechId: 'turn-2',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 24600,
+      completed: true,
+    });
+    await tickRange(useCase, nowMs, 24600, 25600);
+
+    expect(spokenAt).toEqual([25500]);
+  });
+});
+
 describe('VoiceConsentSessionRunUseCase timing and conversation log', () => {
   it('speaks the stop-recording acknowledgement exactly once', async () => {
     const session = new FakeSession();

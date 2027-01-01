@@ -350,12 +350,13 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private handleSpeech = (speech: VoiceSpeech): void => {
     if (speech.speakerRole === 'participant') {
       if (speech.completed)
-        this.facilitation?.onSpeechEnded(speech.startedAtMs);
-      else {
+        this.facilitation?.onSpeechEnded(
+          speech.startedAtMs,
+          speech.text === '' ? speech.startedAtMs : null,
+        );
+      else if (speech.text === '')
         this.facilitation?.onSpeechStarted(speech.startedAtMs);
-        if (speech.text !== '')
-          this.facilitation?.onParticipantWords(this.options.now());
-      }
+      else this.facilitation?.onParticipantWords(this.options.now());
     } else if (speech.text === '') {
       if (speech.completed)
         this.facilitation?.onBotVoiceEnded(this.options.now());

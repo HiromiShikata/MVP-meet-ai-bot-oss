@@ -2,8 +2,10 @@ import { FacilitatorConfig } from '../entities/FacilitatorConfig';
 import { decideTimeAnnouncements } from './FacilitatorTimeAnnouncementDecideUseCase';
 
 export const FACILITATION_QUIET_MS = 1500;
-export const REPLY_QUIET_MS = 700;
-export const FACILITATION_TICK_MS = 200;
+export const CLOSING_QUIET_MS = 1000;
+export const REPLY_QUIET_MS = 400;
+export const REPLY_AFTER_VOICE_STOP_MS = 900;
+export const FACILITATION_TICK_MS = 50;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
 export const QUEUED_LINE_AFTER_BOT_VOICE_MS = 1000;
@@ -34,6 +36,7 @@ export const isSpeechQuiet = (input: {
 type QueuedLine = {
   text: string;
   waitsForOwedAnswer: boolean;
+  quietMs: number;
   agendaIndex: number | null;
   requestStartedAtMs: number | null;
 };
@@ -65,6 +68,7 @@ export class FacilitationRunUseCase {
   private answerOwedAwaitsVoiceEnd = false;
   private botVoiceActive = false;
   private botVoiceEndedAtMs: number | null = null;
+  private voiceStoppedAtMs: number | null = null;
   private queueWaitingSinceMs: number | null = null;
   private speaking = false;
   private stopped = false;
@@ -94,8 +98,12 @@ export class FacilitationRunUseCase {
     this.participantSpeechStartedAtMs = startedAtMs ?? null;
   };
 
-  onSpeechEnded = (atMs: number): void => {
+  onSpeechEnded = (
+    atMs: number,
+    voiceStoppedAtMs: number | null = null,
+  ): void => {
     this.participantSpeechActive = false;
+    if (voiceStoppedAtMs !== null) this.voiceStoppedAtMs = voiceStoppedAtMs;
     this.lastSpeechActivityAtMs = Math.max(this.lastSpeechActivityAtMs, atMs);
     if (
       this.answerOwedAwaitsVoiceEnd &&
@@ -170,11 +178,17 @@ export class FacilitationRunUseCase {
         alreadyAnnouncedMinutes: this.announcedMinutes,
       })) {
         this.announcedMinutes.push(minutes);
-        this.queueAnnouncement(timeAnnouncementText(minutes));
+        this.queueAnnouncement(
+          timeAnnouncementText(minutes),
+          FACILITATION_QUIET_MS,
+        );
       }
       if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
         this.closingQueued = true;
-        this.queueAnnouncement(this.options.config.closingText);
+        this.queueAnnouncement(
+          this.options.config.closingText,
+          CLOSING_QUIET_MS,
+        );
       }
     }
     await this.flush(nowMs);
@@ -196,14 +210,21 @@ export class FacilitationRunUseCase {
     this.queue.splice(
       firstAnnouncement === -1 ? this.queue.length : firstAnnouncement,
       0,
-      { text, waitsForOwedAnswer: false, agendaIndex, requestStartedAtMs },
+      {
+        text,
+        waitsForOwedAnswer: false,
+        quietMs: REPLY_QUIET_MS,
+        agendaIndex,
+        requestStartedAtMs,
+      },
     );
   };
 
-  private queueAnnouncement = (text: string): void => {
+  private queueAnnouncement = (text: string, quietMs: number): void => {
     this.queue.push({
       text,
       waitsForOwedAnswer: true,
+      quietMs,
       agendaIndex: null,
       requestStartedAtMs: null,
     });
@@ -250,6 +271,22 @@ export class FacilitationRunUseCase {
     );
   };
 
+  private isParticipantHoldingReply = (
+    nowMs: number,
+    waitingSinceMs: number,
+    quietMs: number,
+  ): boolean => {
+    const wordlessForMs =
+      nowMs - Math.max(this.lastParticipantWordsAtMs, waitingSinceMs);
+    if (wordlessForMs >= WORDLESS_VOICE_LIMIT_MS) return false;
+    if (this.participantSpeechActive) return true;
+    if (nowMs - this.lastParticipantWordsAtMs < quietMs) return true;
+    return (
+      this.voiceStoppedAtMs !== null &&
+      nowMs - this.voiceStoppedAtMs < REPLY_AFTER_VOICE_STOP_MS
+    );
+  };
+
   private flush = async (nowMs: number): Promise<void> => {
     const line = this.queue[0];
     if (line === undefined) {
@@ -265,10 +302,10 @@ export class FacilitationRunUseCase {
       nowMs - this.botVoiceEndedAtMs < QUEUED_LINE_AFTER_BOT_VOICE_MS
     )
       return;
-    const quietMs = line.waitsForOwedAnswer
-      ? FACILITATION_QUIET_MS
-      : REPLY_QUIET_MS;
-    if (this.isParticipantHoldingFloor(nowMs, waitingSinceMs, quietMs)) return;
+    const holding = line.waitsForOwedAnswer
+      ? this.isParticipantHoldingFloor(nowMs, waitingSinceMs, line.quietMs)
+      : this.isParticipantHoldingReply(nowMs, waitingSinceMs, line.quietMs);
+    if (holding) return;
     this.queue.shift();
     if (this.queue.length === 0) this.queueWaitingSinceMs = null;
     const { text } = line;
