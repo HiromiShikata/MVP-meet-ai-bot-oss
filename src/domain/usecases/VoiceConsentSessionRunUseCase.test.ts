@@ -13,6 +13,7 @@ import {
   VoiceConsentSessionRunUseCase,
   isStopRecordingRequest,
 } from './VoiceConsentSessionRunUseCase';
+import { CLOSING_RECORDING_END_TEXT } from './FacilitationRunUseCase';
 
 class FakeSession implements VoiceAssistantSessionRepository {
   opened: { instructions: string }[] = [];
@@ -1540,7 +1541,10 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 21500 },
+      {
+        text: facilitator.closingText + CLOSING_RECORDING_END_TEXT,
+        atMs: 21500,
+      },
     ]);
   });
 
@@ -1554,7 +1558,10 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 19100 },
+      {
+        text: facilitator.closingText + CLOSING_RECORDING_END_TEXT,
+        atMs: 19100,
+      },
     ]);
   });
 
@@ -1574,7 +1581,10 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 29000 },
+      {
+        text: facilitator.closingText + CLOSING_RECORDING_END_TEXT,
+        atMs: 29000,
+      },
     ]);
   });
 
@@ -1600,7 +1610,10 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     await meeting.timeline(30000, [[9000, meeting.participantVoiceStarts]]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 17600 },
+      {
+        text: facilitator.closingText + CLOSING_RECORDING_END_TEXT,
+        atMs: 17600,
+      },
     ]);
   });
 
@@ -1623,7 +1636,10 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     ]);
 
     expect(meeting.closings()).toEqual([
-      { text: facilitator.closingText, atMs: 17600 },
+      {
+        text: facilitator.closingText + CLOSING_RECORDING_END_TEXT,
+        atMs: 17600,
+      },
     ]);
   });
 
@@ -1666,7 +1682,7 @@ describe('VoiceConsentSessionRunUseCase facilitation', () => {
     expect(session.spoken.slice(3)).toEqual([
       expect.stringContaining('残り約10分'),
       expect.stringContaining('残り約5分'),
-      facilitator.closingText,
+      facilitator.closingText + CLOSING_RECORDING_END_TEXT,
     ]);
     await useCase.close();
     nowMs = 20 * 60000 + 1;
@@ -1996,7 +2012,7 @@ describe('VoiceConsentSessionRunUseCase closing and time notice during consent',
 
     await useCase.tickFacilitation();
     expect(
-      session.spoken.filter((text) => text === facilitator.closingText),
+      session.spoken.filter((text) => text.startsWith(facilitator.closingText)),
     ).toHaveLength(1);
   });
 

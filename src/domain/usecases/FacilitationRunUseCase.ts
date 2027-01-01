@@ -12,6 +12,8 @@ export const CLOSING_QUIET_MS = 700;
 export const CLOSING_AFTER_SENTENCE_VOICE_MS = 400;
 const SENTENCE_END_PATTERN = /[。．！？!?.]$/u;
 
+export const CLOSING_RECORDING_END_TEXT =
+  '録画は、皆様のご退出とともに終了いたします。';
 const AGENDA_FINISHED_TEXT = '議題は以上です。';
 const NEXT_ITEM_REFERENCE = '(?:次の(?:議題|話題|項目)|次へ|次に)';
 const HAND_OFF_REQUEST =
@@ -84,8 +86,12 @@ export class FacilitationRunUseCase {
         delivery: FacilitationSpeechDelivery,
       ) => Promise<void>;
       log: (message: string) => void;
-      onSpoken?: (text: string) => void;
+      onSpoken?: (spoken: {
+        text: string;
+        delivery: FacilitationSpeechDelivery;
+      }) => void;
       onAgendaAdvanced?: (currentAgendaIndex: number) => void;
+      isRecording?: () => boolean;
     },
   ) {}
 
@@ -194,7 +200,9 @@ export class FacilitationRunUseCase {
       if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
         this.closingQueued = true;
         this.queueAnnouncement(
-          this.options.config.closingText,
+          this.options.isRecording?.()
+            ? `${this.options.config.closingText}${CLOSING_RECORDING_END_TEXT}`
+            : this.options.config.closingText,
           CLOSING_QUIET_MS,
           'facilitation-closing',
         );
@@ -334,7 +342,7 @@ export class FacilitationRunUseCase {
     this.speaking = true;
     try {
       await this.options.speak(text, delivery);
-      this.options.onSpoken?.(text);
+      this.options.onSpoken?.({ text, delivery });
       if (line.agendaIndex !== null)
         this.options.onAgendaAdvanced?.(line.agendaIndex - 1);
     } catch (error) {

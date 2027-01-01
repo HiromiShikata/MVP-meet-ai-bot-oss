@@ -79,6 +79,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private readonly facilitation: FacilitationRunUseCase | null;
   private closing: Promise<void> | null = null;
   private consentActive = false;
+  private recordingRunning = false;
   private recordingStartedAtMs: number | null = null;
   private closingSpokenAtMs: number | null = null;
   private stopSpeech: Promise<void> | null = null;
@@ -115,8 +116,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           config: facilitator,
           speak: (text, delivery) => options.session.speak(text, delivery),
           log: options.log,
-          onSpoken: (text) => {
-            if (text === options.facilitator?.closingText)
+          isRecording: () => this.recordingRunning,
+          onSpoken: ({ delivery }) => {
+            if (delivery === 'facilitation-closing')
               this.closingSpokenAtMs = options.now();
           },
           onAgendaAdvanced: (currentAgendaIndex) =>
@@ -239,6 +241,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       }
       await this.options.conversationRecorder?.grantConsent();
       this.consentActive = true;
+      this.recordingRunning = true;
       void this.watchCost();
       return 'granted';
     }
@@ -322,6 +325,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private requestStop = (): void => {
     if (this.stopRequested) return;
     this.consentActive = false;
+    this.recordingRunning = false;
     this.stopRequested = true;
     this.options.log('Recording stopped by voice.');
     this.stopSpeech = this.options.session

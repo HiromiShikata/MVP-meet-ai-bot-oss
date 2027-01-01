@@ -378,6 +378,9 @@ It holds each line back so it does not talk over a participant:
   participant's speech or the bot's answer does not release it. If a participant starts speaking
   while the closing is playing, the closing stops without an apology and is repeated in full at
   the next quiet moment; it counts as done only after the full text has been spoken.
+  While a recording runs, the closing is one utterance followed by 「録画は、皆様のご退出とともに終了いたします。」;
+  the sentence is not added when the recording was refused or stopped by voice. A cut-off closing is
+  repeated from its first word, including that sentence.
 - A next-item reply is sent at the first 50 millisecond tick after the participant's voice has
   stopped and the transcript completes the request, with no extra wait after the voice stop. A
   participant who resumes speaking holds it again. It is not spoken while the participant is
