@@ -1,7 +1,25 @@
+import { FacilitatorVoice } from './FacilitatorVoice';
+
 export type FacilitatorAgendaItem = {
   title: string;
   handOffText: string;
 };
+
+export type FacilitatorLineSceneKey =
+  | 'selfIntroduction'
+  | 'consentBoth'
+  | 'consentTranscriptOnly'
+  | 'grantedBoth'
+  | 'grantedTranscriptOnly'
+  | 'refusedBoth'
+  | 'notHeard'
+  | 'stopRequested'
+  | 'askedIfRobot'
+  | 'joinedLate'
+  | 'agendaConfirmation'
+  | 'timeRemaining'
+  | 'wrapUp'
+  | 'closing';
 
 export type FacilitatorConfig = {
   facilitatorName: string;
@@ -16,4 +34,6 @@ export type FacilitatorConfig = {
   internalSpeakerNames: string[];
   externalSpeakerNames: string[];
   botImagePath?: string;
+  voice?: FacilitatorVoice;
+  spokenLines?: Partial<Record<FacilitatorLineSceneKey, string>>;
 };

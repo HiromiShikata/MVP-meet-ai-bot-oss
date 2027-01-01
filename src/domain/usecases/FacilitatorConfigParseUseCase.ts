@@ -1,7 +1,28 @@
-import { FacilitatorConfig } from '../entities/FacilitatorConfig';
+import {
+  FacilitatorConfig,
+  FacilitatorLineSceneKey,
+} from '../entities/FacilitatorConfig';
+import { FACILITATOR_VOICES } from '../entities/FacilitatorVoice';
 import { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
+
+const FACILITATOR_LINE_SCENE_KEYS: readonly FacilitatorLineSceneKey[] = [
+  'selfIntroduction',
+  'consentBoth',
+  'consentTranscriptOnly',
+  'grantedBoth',
+  'grantedTranscriptOnly',
+  'refusedBoth',
+  'notHeard',
+  'stopRequested',
+  'askedIfRobot',
+  'joinedLate',
+  'agendaConfirmation',
+  'timeRemaining',
+  'wrapUp',
+  'closing',
+];
 
 const requireNonEmptyString = (
   record: Record<string, unknown>,
@@ -119,6 +140,63 @@ const parseNameList = (
   });
 };
 
+const parseVoice = (
+  record: Record<string, unknown>,
+): FacilitatorConfig['voice'] => {
+  const value = record.voice;
+  if (value === undefined || (typeof value === 'string' && value.trim() === ''))
+    return undefined;
+  if (
+    typeof value !== 'string' ||
+    !FACILITATOR_VOICES.includes(value as (typeof FACILITATOR_VOICES)[number])
+  ) {
+    throw new Error(
+      `Facilitator config field "voice" has an unsupported voice name: ${String(value)}`,
+    );
+  }
+  return value as FacilitatorConfig['voice'];
+};
+
+const parseSpokenLines = (
+  record: Record<string, unknown>,
+): FacilitatorConfig['spokenLines'] => {
+  const value = record.lines;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value))
+    throw new Error('Facilitator config field "lines" must be an array');
+  const spokenLines: FacilitatorConfig['spokenLines'] = {};
+  for (const [index, item] of value.entries()) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item))
+      throw new Error(`Facilitator config lines[${index}] must be an object`);
+    const line = item as Record<string, unknown>;
+    if (typeof line.sceneKey !== 'string' || typeof line.text !== 'string')
+      throw new Error(
+        `Facilitator config lines[${index}] must have string sceneKey and text`,
+      );
+    if (
+      !FACILITATOR_LINE_SCENE_KEYS.includes(
+        line.sceneKey as FacilitatorLineSceneKey,
+      )
+    ) {
+      throw new Error(
+        `Facilitator config field "lines" has an unsupported scene key: ${line.sceneKey}`,
+      );
+    }
+    if (
+      line.text.trim() !== '' &&
+      ![
+        'selfIntroduction',
+        'agendaConfirmation',
+        'closing',
+        'joinedLate',
+      ].includes(line.sceneKey)
+    ) {
+      spokenLines[line.sceneKey as FacilitatorLineSceneKey] = line.text;
+    }
+  }
+  return Object.keys(spokenLines).length > 0 ? spokenLines : undefined;
+};
+
 export const parseFacilitatorConfig = (
   raw: unknown,
   botImageFileRepository: BotImageFileRepository,
@@ -154,6 +232,8 @@ export const parseFacilitatorConfig = (
       'Facilitator config meetingEndAt must be after meetingStartAt',
     );
   }
+  const voice = parseVoice(record);
+  const spokenLines = parseSpokenLines(record);
   return {
     facilitatorName: requireNonEmptyString(record, 'facilitatorName'),
     companyName: requireNonEmptyString(record, 'companyName'),
@@ -180,5 +260,7 @@ export const parseFacilitatorConfig = (
     ...(botImagePath === undefined
       ? {}
       : { botImagePath: botImagePath as string }),
+    ...(voice === undefined ? {} : { voice }),
+    ...(spokenLines === undefined ? {} : { spokenLines }),
   };
 };
