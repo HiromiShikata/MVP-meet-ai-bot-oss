@@ -168,7 +168,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   };
 
   private requestRecordingConsentInternal = async (
-    captionWait: RecordingConsentCaptionWait | undefined,
+    captionWait?: RecordingConsentCaptionWait,
   ): Promise<RecordingConsentScope> => {
     if (this.mustStop()) return this.finishNotGranted();
     const instructions = buildFacilitatorInstructions(

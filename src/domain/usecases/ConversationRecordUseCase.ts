@@ -515,13 +515,13 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       this.options.screen?.showCaption({
         speakerName: utterance.speakerName,
         text,
-      }),
+      }) ?? null,
     );
   };
 
   private presentOrLog = async (
     presentation: string,
-    present: () => Promise<void> | undefined,
+    present: () => Promise<void> | null,
   ): Promise<void> => {
     try {
       await present();
@@ -542,7 +542,7 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (speakerName === this.shownSpeakerName) return;
     this.shownSpeakerName = speakerName;
     await this.presentOrLog('active speaker', () =>
-      this.options.screen?.showActiveSpeaker(speakerName),
+      this.options.screen?.showActiveSpeaker(speakerName) ?? null,
     );
   };
 
