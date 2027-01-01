@@ -1,8 +1,8 @@
 import { FacilitatorConfig } from '../entities/FacilitatorConfig';
 import { decideTimeAnnouncements } from './FacilitatorTimeAnnouncementDecideUseCase';
+import { FacilitationSpeechDelivery } from './adapter-interfaces/VoiceAssistantSessionRepository';
 
 export const FACILITATION_QUIET_MS = 1500;
-export const CLOSING_QUIET_MS = 700;
 export const REPLY_QUIET_MS = 200;
 export const REPLY_AFTER_VOICE_STOP_MS = 600;
 export const FACILITATION_TICK_MS = 50;
@@ -35,6 +35,7 @@ export const isSpeechQuiet = (input: {
 
 type QueuedLine = {
   text: string;
+  delivery: FacilitationSpeechDelivery;
   waitsForOwedAnswer: boolean;
   quietMs: number;
   agendaIndex: number | null;
@@ -76,7 +77,10 @@ export class FacilitationRunUseCase {
   constructor(
     readonly options: {
       config: FacilitatorConfig;
-      speak: (text: string) => Promise<void>;
+      speak: (
+        text: string,
+        delivery: FacilitationSpeechDelivery,
+      ) => Promise<void>;
       log: (message: string) => void;
       onSpoken?: (text: string) => void;
       onAgendaAdvanced?: (currentAgendaIndex: number) => void;
@@ -181,13 +185,15 @@ export class FacilitationRunUseCase {
         this.queueAnnouncement(
           timeAnnouncementText(minutes),
           FACILITATION_QUIET_MS,
+          'facilitation-line',
         );
       }
       if (!this.closingQueued && nowMs >= this.options.config.meetingEndAtMs) {
         this.closingQueued = true;
         this.queueAnnouncement(
           this.options.config.closingText,
-          CLOSING_QUIET_MS,
+          FACILITATION_QUIET_MS,
+          'facilitation-closing',
         );
       }
     }
@@ -213,6 +219,7 @@ export class FacilitationRunUseCase {
       {
         text,
         waitsForOwedAnswer: false,
+        delivery: 'facilitation-line',
         quietMs: REPLY_QUIET_MS,
         agendaIndex,
         requestStartedAtMs,
@@ -220,9 +227,14 @@ export class FacilitationRunUseCase {
     );
   };
 
-  private queueAnnouncement = (text: string, quietMs: number): void => {
+  private queueAnnouncement = (
+    text: string,
+    quietMs: number,
+    delivery: FacilitationSpeechDelivery,
+  ): void => {
     this.queue.push({
       text,
+      delivery,
       waitsForOwedAnswer: true,
       quietMs,
       agendaIndex: null,
@@ -308,10 +320,10 @@ export class FacilitationRunUseCase {
     if (holding) return;
     this.queue.shift();
     if (this.queue.length === 0) this.queueWaitingSinceMs = null;
-    const { text } = line;
+    const { text, delivery } = line;
     this.speaking = true;
     try {
-      await this.options.speak(text);
+      await this.options.speak(text, delivery);
       this.options.onSpoken?.(text);
       if (line.agendaIndex !== null)
         this.options.onAgendaAdvanced?.(line.agendaIndex - 1);

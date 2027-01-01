@@ -371,14 +371,21 @@ time, 「こんばんは。本日の進行を担当します。」 from 18:00 to
 「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces all three.
 It holds each line back so it does not talk over a participant:
 - The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
-- The closing waits for 0.7 seconds of quiet after the last speech, starts once the meeting
+- The closing waits for 1.5 seconds of quiet after the last speech, starts once the meeting
   end time has passed, and is not spoken while an answer is owed, a participant is speaking,
   or the bot's voice is playing or ended less than 1.0 second earlier, including a short pause
-  inside either one.
+  inside either one. If a participant starts speaking while the closing is playing, the closing
+  stops without an apology and is repeated in full at the next quiet moment; it counts as done
+  only after the full text has been spoken.
 - A next-item reply waits 0.2 seconds after the last transcript and at least 0.6 seconds after
   the participant's voice stopped; a participant who resumes speaking holds it again. It is
   not spoken while the participant is speaking, or while the bot's voice is playing or ended
   less than 1.0 second earlier, including a short pause inside either one.
+An announcement or closing that is due is sent as soon as the quiet rule above holds, without
+waiting for the transcript settle period again. A line that is due while a participant starts
+speaking is not sent; it is sent at the next moment that has 1.5 seconds of quiet.
+Every facilitation line sent is recorded in the voice session event log as
+`local.facilitation_speech.sent`, with its text, its delivery kind, and the time it was sent.
 The facilitator checks the conversation every 50 milliseconds. It never posts in chat.
 Consent is attributed to the speaker of the Meet caption row that carries the answer.
 The bot's own name is taken from `botSpeakerName`; `internalSpeakerNames` is the list of

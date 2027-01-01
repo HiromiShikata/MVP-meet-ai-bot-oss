@@ -12,7 +12,11 @@ export type VoiceUtterance = {
   reply: VoiceConsentReply;
 };
 
-export type VoiceSpeechDelivery = 'always' | 'unless-participant-answers';
+export type FacilitationSpeechDelivery =
+  'facilitation-line' | 'facilitation-closing';
+
+export type VoiceSpeechDelivery =
+  'always' | 'unless-participant-answers' | FacilitationSpeechDelivery;
 
 export interface VoiceAssistantSessionRepository {
   open: (input: { instructions: string }) => Promise<void>;

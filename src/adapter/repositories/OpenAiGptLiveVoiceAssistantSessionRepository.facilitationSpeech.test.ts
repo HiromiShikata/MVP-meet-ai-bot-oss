@@ -1,0 +1,154 @@
+import { OpenAiGptLiveVoiceAssistantSessionRepository } from './OpenAiGptLiveVoiceAssistantSessionRepository';
+import { GptLiveAudioTransport } from './GptLiveAudioTransport';
+
+class FakeTransport implements GptLiveAudioTransport {
+  handler: ((event: Record<string, unknown>) => void) | null = null;
+  events: Record<string, unknown>[] = [];
+  setOutputMuted = (): void => undefined;
+  billedSeconds = (): number => 0;
+  createSdpOffer = async (): Promise<string> => 'offer-sdp';
+  applySdpAnswer = async (): Promise<void> => {
+    this.handler?.({ type: 'session.started' });
+  };
+  sendEvent = (event: Record<string, unknown>): void => {
+    this.events.push(event);
+  };
+  onEvent = (handler: (event: Record<string, unknown>) => void): void => {
+    this.handler = handler;
+  };
+  close = async (): Promise<void> => undefined;
+}
+
+const response = (body: unknown): Response =>
+  ({ ok: true, status: 200, json: async () => body }) as Response;
+
+const buildRepository = (
+  transport: FakeTransport,
+  recordEvent: (event: Record<string, unknown>) => void = () => undefined,
+) =>
+  new OpenAiGptLiveVoiceAssistantSessionRepository({
+    fetch: async () => response({ transport: { sdp: 'answer-sdp' } }),
+    readApiKey: () => 'test-key',
+    transport,
+    logError: jest.fn(),
+    recordEvent,
+  });
+
+const instructionSends = (transport: FakeTransport) =>
+  transport.events.filter(
+    (event) => event.type === 'session.instructions.append',
+  );
+
+const acknowledgeLastInstruction = (transport: FakeTransport): void => {
+  const sent = instructionSends(transport);
+  const last = sent[sent.length - 1];
+  transport.handler?.({
+    type: 'session.instructions.appended',
+    client_event_id: last.event_id,
+  });
+};
+
+const buildOpenRepository = async (
+  recordEvent?: (event: Record<string, unknown>) => void,
+) => {
+  const transport = new FakeTransport();
+  const repository = buildRepository(transport, recordEvent);
+  await repository.open({ instructions: 'listen' });
+  return { transport, repository };
+};
+
+describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(10_000));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('records the time each facilitation line is sent to the session', async () => {
+    const recorded: Record<string, unknown>[] = [];
+    const { transport, repository } = await buildOpenRepository((event) =>
+      recorded.push(event),
+    );
+
+    void repository.speak('Next item, please.', 'facilitation-line');
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(recorded).toContainEqual({
+      type: 'local.facilitation_speech.sent',
+      delivery: 'facilitation-line',
+      text: 'Next item, please.',
+      sentAtMs: 10_000,
+    });
+    expect(instructionSends(transport)).toHaveLength(1);
+  });
+
+  it('sends a facilitation line without waiting for the transcript settle period again', async () => {
+    const { transport, repository } = await buildOpenRepository();
+    transport.handler?.({ type: 'local.input_speech.started' });
+    await jest.advanceTimersByTimeAsync(100);
+    transport.handler?.({ type: 'local.input_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(50);
+    transport.handler?.({
+      type: 'session.input_transcript.delta',
+      delta: 'はい',
+    });
+    await jest.advanceTimersByTimeAsync(1450);
+
+    void repository.speak('Next item, please.', 'facilitation-line');
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(instructionSends(transport)).toHaveLength(1);
+  });
+
+  it('holds a facilitation line while the customer is speaking and sends it at the next quiet moment', async () => {
+    const { transport, repository } = await buildOpenRepository();
+    transport.handler?.({ type: 'local.input_speech.started' });
+    void repository.speak('Next item, please.', 'facilitation-line');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(instructionSends(transport)).toHaveLength(0);
+
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(instructionSends(transport)).toHaveLength(0);
+
+    transport.handler?.({ type: 'local.input_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1499);
+    expect(instructionSends(transport)).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(51);
+    expect(instructionSends(transport)).toHaveLength(1);
+  });
+
+  it('repeats a closing cut off by the customer in full, and resolves it only after the full closing is spoken', async () => {
+    const { transport, repository } = await buildOpenRepository();
+    let closingResolved = false;
+    void repository.speak('Closing text.', 'facilitation-closing').then(() => {
+      closingResolved = true;
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    acknowledgeLastInstruction(transport);
+    transport.handler?.({ type: 'local.output_speech.started' });
+    await jest.advanceTimersByTimeAsync(300);
+
+    transport.handler?.({ type: 'local.input_speech.started' });
+    transport.handler?.({ type: 'local.output_speech.stopped' });
+    transport.handler?.({ type: 'local.input_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1500);
+    await jest.advanceTimersByTimeAsync(2000);
+
+    const sent = instructionSends(transport);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].content).toBe(sent[0].content);
+    expect(closingResolved).toBe(false);
+
+    acknowledgeLastInstruction(transport);
+    transport.handler?.({ type: 'local.output_speech.started' });
+    transport.handler?.({ type: 'local.output_speech.stopped' });
+    await jest.advanceTimersByTimeAsync(1500);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(closingResolved).toBe(true);
+    expect(instructionSends(transport)).toHaveLength(2);
+  });
+});

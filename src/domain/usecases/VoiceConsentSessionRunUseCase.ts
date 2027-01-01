@@ -113,7 +113,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     this.facilitation = facilitator
       ? new FacilitationRunUseCase({
           config: facilitator,
-          speak: (text) => options.session.speak(text),
+          speak: (text, delivery) => options.session.speak(text, delivery),
           log: options.log,
           onSpoken: (text) => {
             if (text === options.facilitator?.closingText)

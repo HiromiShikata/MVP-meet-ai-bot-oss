@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
-import { isAgendaHandOffRequest } from '../../domain/usecases/FacilitationRunUseCase';
+import {
+  FACILITATION_QUIET_MS,
+  isAgendaHandOffRequest,
+} from '../../domain/usecases/FacilitationRunUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
   VoiceUtterance,
+  FacilitationSpeechDelivery,
   VoiceSpeechDelivery,
 } from '../../domain/usecases/adapter-interfaces/VoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
@@ -14,6 +18,12 @@ export const OPENAI_LIVE_SESSIONS_URL =
   'https://api.openai.com/v1/live/sessions';
 export const GPT_LIVE_MODEL = 'gpt-live-1.2';
 export const TRANSCRIPT_SETTLE_MS = 1500;
+const FACILITATION_SEND_POLL_MS = 50;
+
+const isFacilitationDelivery = (
+  delivery: VoiceSpeechDelivery,
+): delivery is FacilitationSpeechDelivery =>
+  delivery === 'facilitation-line' || delivery === 'facilitation-closing';
 export const COMPLETE_ANSWER_SETTLE_MS = 300;
 export const MAX_ACTIVE_SPEECH_SETTLE_MS = 5000;
 export const MAX_SESSION_RECONNECTS = 3;
@@ -140,6 +150,9 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private outputSpeechVersion = 0;
   private outputTranscriptSettled: (() => void) | null = null;
   private inputSpeechActive = false;
+  private closingInterrupted = false;
+  private facilitationSendRetryTimer: ReturnType<typeof setTimeout> | null =
+    null;
   private participantSpeechSinceReAsk: boolean | null = null;
   private inputSpeechStoppedAtMs: number | null = null;
   private lastInputTranscriptAtMs: number | null = null;
@@ -281,7 +294,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private startNextSpeech = async (): Promise<void> => {
     if (this.speechCompletion !== null || this.queuedSpeech.length === 0)
       return;
-    if (this.callerSpeechSettling !== null)
+    const next = this.queuedSpeech[0];
+    if (isFacilitationDelivery(next.delivery)) {
+      if (!this.isFacilitationSendQuiet()) {
+        this.scheduleFacilitationSendRetry();
+        return;
+      }
+    } else if (this.callerSpeechSettling !== null)
       await this.waitForCallerSpeechToSettle();
     if (this.speechCompletion !== null) return;
     const request = this.queuedSpeech.shift();
@@ -328,6 +347,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       completed: false,
       instructed: true,
     });
+    if (isFacilitationDelivery(request.delivery))
+      this.options.recordEvent?.({
+        type: 'local.facilitation_speech.sent',
+        delivery: request.delivery,
+        text: request.text,
+        sentAtMs: Date.now(),
+      });
     this.options.transport.sendEvent({
       type: 'session.instructions.append',
       event_id: this.speechAcceptanceEventId,
@@ -340,6 +366,19 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.finishSpeechCompletion();
       }
     }, SPEECH_START_TIMEOUT_MS);
+  };
+
+  private isFacilitationSendQuiet = (): boolean =>
+    !this.inputSpeechActive &&
+    (this.inputSpeechStoppedAtMs === null ||
+      Date.now() - this.inputSpeechStoppedAtMs >= FACILITATION_QUIET_MS);
+
+  private scheduleFacilitationSendRetry = (): void => {
+    if (this.facilitationSendRetryTimer !== null) return;
+    this.facilitationSendRetryTimer = setTimeout(() => {
+      this.facilitationSendRetryTimer = null;
+      void this.startNextSpeech();
+    }, FACILITATION_SEND_POLL_MS);
   };
 
   private isSpeechDroppedByAnswer = (request: VoiceSpeechRequest): boolean =>
@@ -411,6 +450,10 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   isClosed = (): boolean => this.closed;
   close = (): Promise<void> => {
     this.closingRequested = true;
+    if (this.facilitationSendRetryTimer !== null) {
+      clearTimeout(this.facilitationSendRetryTimer);
+      this.facilitationSendRetryTimer = null;
+    }
     return (this.closePromise ??= this.shutdown());
   };
 
@@ -508,12 +551,18 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     if (this.closed) return;
     if (event.type === 'local.input_speech.started') {
       this.inputSpeechActive = true;
+      if (
+        this.speechRequest?.delivery === 'facilitation-closing' &&
+        this.speechCompletion !== null &&
+        !this.speechStopped
+      )
+        this.closingInterrupted = true;
       if (this.exclusiveSpeech && this.lastExclusiveSpeechText !== null)
         this.updateExclusiveSpeechMute('participant-speech-started');
       if (this.participantSpeechSinceReAsk !== null)
         this.participantSpeechSinceReAsk = true;
       this.queuedSpeech = this.queuedSpeech.filter((queued) => {
-        if (queued.delivery === 'always') return true;
+        if (queued.delivery !== 'unless-participant-answers') return true;
         queued.resolve();
         return false;
       });
@@ -793,6 +842,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       clearTimeout(this.speechCompletionTimer);
       this.speechCompletionTimer = null;
     }
+    if (this.closingInterrupted) {
+      this.closingInterrupted = false;
+      this.repeatInterruptedClosing();
+      return;
+    }
     if (this.reinstructUnheardSpeech()) return;
     const completion = this.speechCompletion;
     if (this.exclusiveSpeech) {
@@ -890,6 +944,19 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.botTranscriptBuffer = '';
     this.outputSpeechStartedAtMs = null;
     this.outputSpeechId = null;
+  };
+
+  private repeatInterruptedClosing = (): void => {
+    const request = this.speechRequest;
+    const completion = this.speechCompletion;
+    this.speechCompletion = null;
+    this.pendingSpeechText = null;
+    if (request === null || this.closed) {
+      completion?.();
+      return;
+    }
+    this.queuedSpeech.unshift({ ...request, reinstructed: false });
+    void this.startNextSpeech();
   };
 
   private reinstructUnheardSpeech = (): boolean => {

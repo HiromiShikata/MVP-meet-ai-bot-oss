@@ -1,6 +1,5 @@
 import {
   ANSWER_WAIT_MS,
-  CLOSING_QUIET_MS,
   QUEUED_LINE_AFTER_BOT_VOICE_MS,
   FACILITATION_QUIET_MS,
   REPLY_QUIET_MS,
@@ -113,9 +112,9 @@ describe('FacilitationRunUseCase', () => {
     releasePlayback();
     await firstSpeech;
 
-    await useCase.tick(6000 + CLOSING_QUIET_MS - 1);
+    await useCase.tick(6000 + FACILITATION_QUIET_MS - 1);
     expect(spoken).toEqual(['handoff-b']);
-    await useCase.tick(6000 + CLOSING_QUIET_MS);
+    await useCase.tick(6000 + FACILITATION_QUIET_MS);
 
     expect(spoken).toEqual([
       'handoff-b',
@@ -321,7 +320,6 @@ describe('waitUntilFacilitatorStart', () => {
 describe('facilitation timing contract', () => {
   it('exports the quiet periods and the CLI tick interval', () => {
     expect(FACILITATION_QUIET_MS).toBe(1500);
-    expect(CLOSING_QUIET_MS).toBe(700);
     expect(REPLY_QUIET_MS).toBe(200);
     expect(REPLY_AFTER_VOICE_STOP_MS).toBe(600);
     expect(FACILITATION_TICK_MS).toBe(50);
@@ -380,12 +378,12 @@ describe('facilitation wait values measured in a live meeting', () => {
     expect(spoken).toEqual(['handoff-b']);
   });
 
-  it('speaks the closing 700 ms after the last speech and not at 699 ms', async () => {
+  it('speaks the closing 1.5 s after the last speech and not at 1.499 s', async () => {
     const { useCase, spoken } = buildClosing();
     useCase.onSpeechActivity(2000);
-    await useCase.tick(2000 + 699);
+    await useCase.tick(2000 + 1499);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + 700);
+    await useCase.tick(2000 + 1500);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -430,9 +428,9 @@ describe('facilitation wait values measured in a live meeting', () => {
     await useCase.tick(2700);
     expect(spoken).toEqual([]);
     useCase.onSpeechEnded(3000, 3000);
-    await useCase.tick(3700 - 1);
+    await useCase.tick(4500 - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(3700);
+    await useCase.tick(4500);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -471,14 +469,14 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     return { useCase, spoken };
   };
 
-  it('speaks the closing after a 0.7 s quiet period and not before', async () => {
+  it('speaks the closing after a 1.5 s quiet period and not before', async () => {
     const { useCase, spoken } = buildClosing();
     useCase.onSpeechActivity(2000);
     await useCase.tick(2000);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + CLOSING_QUIET_MS - 1);
+    await useCase.tick(2000 + FACILITATION_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(2000 + CLOSING_QUIET_MS);
+    await useCase.tick(2000 + FACILITATION_QUIET_MS);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -497,7 +495,7 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     useCase.onSpeechStarted();
     useCase.onParticipantWords(2000);
     useCase.onSpeechEnded(2000, 2000);
-    await useCase.tick(2000 + CLOSING_QUIET_MS);
+    await useCase.tick(2000 + FACILITATION_QUIET_MS);
     expect(spoken).toEqual([]);
     await useCase.tick(2000 + ANSWER_WAIT_MS - 1);
     expect(spoken).toEqual([]);
@@ -512,9 +510,9 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     await useCase.tick(3000);
     expect(spoken).toEqual([]);
     useCase.onSpeechEnded(3000, 3000);
-    await useCase.tick(3000 + CLOSING_QUIET_MS - 1);
+    await useCase.tick(3000 + FACILITATION_QUIET_MS - 1);
     expect(spoken).toEqual([]);
-    await useCase.tick(3000 + CLOSING_QUIET_MS);
+    await useCase.tick(3000 + FACILITATION_QUIET_MS);
     expect(spoken).toEqual(['closing']);
   });
 
@@ -785,5 +783,27 @@ describe('FacilitationRunUseCase when GPT-Live names the next agenda item itself
     await useCase.tick(90000);
     expect(spoken).toEqual(['次の議題は、来月の定例日程です。']);
     expect(advancedTo).toEqual([1]);
+  });
+});
+
+describe('FacilitationRunUseCase speech delivery kinds', () => {
+  it('passes the facilitation-line delivery for hand-offs and the facilitation-closing delivery for the closing', async () => {
+    const deliveries: Array<{ text: string; delivery: string }> = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...config, meetingEndAtMs: 1000 },
+      speak: async (text, delivery) => {
+        deliveries.push({ text, delivery });
+      },
+      log: () => undefined,
+    });
+
+    useCase.onUtterance('次の議題へ');
+    await useCase.tick(FACILITATION_QUIET_MS);
+    await useCase.tick(1000 + FACILITATION_QUIET_MS);
+
+    expect(deliveries).toEqual([
+      { text: 'handoff-b', delivery: 'facilitation-line' },
+      { text: 'closing', delivery: 'facilitation-closing' },
+    ]);
   });
 });
