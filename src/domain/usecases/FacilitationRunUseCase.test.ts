@@ -321,10 +321,136 @@ describe('waitUntilFacilitatorStart', () => {
 describe('facilitation timing contract', () => {
   it('exports the quiet periods and the CLI tick interval', () => {
     expect(FACILITATION_QUIET_MS).toBe(1500);
-    expect(CLOSING_QUIET_MS).toBe(1000);
-    expect(REPLY_QUIET_MS).toBe(400);
-    expect(REPLY_AFTER_VOICE_STOP_MS).toBe(900);
+    expect(CLOSING_QUIET_MS).toBe(700);
+    expect(REPLY_QUIET_MS).toBe(200);
+    expect(REPLY_AFTER_VOICE_STOP_MS).toBe(600);
     expect(FACILITATION_TICK_MS).toBe(50);
+  });
+});
+
+describe('facilitation wait values measured in a live meeting', () => {
+  const buildRecording = () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config,
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+    return { useCase, spoken };
+  };
+  const buildClosing = () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: {
+        ...config,
+        meetingEndAtMs: 1000,
+        timeAnnouncementMinutesBeforeEnd: [],
+      },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+    return { useCase, spoken };
+  };
+
+  it('speaks the next-item reply 600 ms after the voice stopped and not at 599 ms', async () => {
+    const { useCase, spoken } = buildRecording();
+    useCase.onSpeechStarted();
+    useCase.onUtterance('次の議題へ');
+    useCase.onParticipantWords(100);
+    useCase.onSpeechEnded(0, 100);
+    await useCase.tick(100 + 599);
+    expect(spoken).toEqual([]);
+    await useCase.tick(100 + 600);
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
+  it('speaks the next-item reply 200 ms after the last transcript and not at 199 ms', async () => {
+    const { useCase, spoken } = buildRecording();
+    useCase.onSpeechStarted();
+    useCase.onUtterance('次の議題へ');
+    useCase.onSpeechEnded(0);
+    useCase.onParticipantWords(1000);
+    await useCase.tick(1000 + 199);
+    expect(spoken).toEqual([]);
+    await useCase.tick(1000 + 200);
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
+  it('speaks the closing 700 ms after the last speech and not at 699 ms', async () => {
+    const { useCase, spoken } = buildClosing();
+    useCase.onSpeechActivity(2000);
+    await useCase.tick(2000 + 699);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2000 + 700);
+    expect(spoken).toEqual(['closing']);
+  });
+
+  it('holds the next-item reply during a 100 ms pause inside the customer speech', async () => {
+    const { useCase, spoken } = buildRecording();
+    useCase.onSpeechStarted();
+    useCase.onUtterance('次の議題へ');
+    useCase.onSpeechEnded(1000, 1000);
+    useCase.onSpeechStarted(1100);
+    await useCase.tick(1600);
+    expect(spoken).toEqual([]);
+    useCase.onParticipantWords(1700);
+    useCase.onSpeechEnded(1800, 1800);
+    await useCase.tick(2400 - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(2400);
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
+  it('holds the next-item reply during a short pause inside the bot answer', async () => {
+    const { useCase, spoken } = buildRecording();
+    useCase.onUtterance('次の議題へ');
+    useCase.onBotVoiceStarted();
+    await useCase.tick(100);
+    useCase.onBotVoiceEnded(500);
+    useCase.onBotVoiceStarted();
+    await useCase.tick(500 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
+    expect(spoken).toEqual([]);
+    useCase.onBotVoiceEnded(1200);
+    await useCase.tick(1200 + QUEUED_LINE_AFTER_BOT_VOICE_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(1200 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
+    expect(spoken).toEqual(['handoff-b']);
+  });
+
+  it('holds the closing during a 100 ms pause inside the customer speech', async () => {
+    const { useCase, spoken } = buildClosing();
+    useCase.onSpeechStarted();
+    await useCase.tick(1000);
+    useCase.onSpeechEnded(2000, 2000);
+    useCase.onSpeechStarted(2100);
+    await useCase.tick(2700);
+    expect(spoken).toEqual([]);
+    useCase.onSpeechEnded(3000, 3000);
+    await useCase.tick(3700 - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(3700);
+    expect(spoken).toEqual(['closing']);
+  });
+
+  it('holds the closing during a short pause inside the bot answer', async () => {
+    const { useCase, spoken } = buildClosing();
+    useCase.onBotVoiceStarted();
+    await useCase.tick(1000);
+    useCase.onBotVoiceEnded(1500);
+    await useCase.tick(1500 + 400);
+    expect(spoken).toEqual([]);
+    useCase.onBotVoiceStarted();
+    await useCase.tick(2500);
+    expect(spoken).toEqual([]);
+    useCase.onBotVoiceEnded(3000);
+    await useCase.tick(3000 + QUEUED_LINE_AFTER_BOT_VOICE_MS - 1);
+    expect(spoken).toEqual([]);
+    await useCase.tick(3000 + QUEUED_LINE_AFTER_BOT_VOICE_MS);
+    expect(spoken).toEqual(['closing']);
   });
 });
 
@@ -345,7 +471,7 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     return { useCase, spoken };
   };
 
-  it('speaks the closing after a 1.0 s quiet period and not before', async () => {
+  it('speaks the closing after a 0.7 s quiet period and not before', async () => {
     const { useCase, spoken } = buildClosing();
     useCase.onSpeechActivity(2000);
     await useCase.tick(2000);
@@ -392,7 +518,7 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     expect(spoken).toEqual(['closing']);
   });
 
-  it('speaks a next-item reply 0.4 s after the last transcript', async () => {
+  it('speaks a next-item reply 0.2 s after the last transcript', async () => {
     const { useCase, spoken } = build();
     useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');
@@ -404,7 +530,7 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     expect(spoken).toEqual(['handoff-b']);
   });
 
-  it('does not speak a next-item reply before 0.9 s after the voice stopped', async () => {
+  it('does not speak a next-item reply before 0.6 s after the voice stopped', async () => {
     const { useCase, spoken } = build();
     useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');
@@ -418,7 +544,7 @@ describe('FacilitationRunUseCase closing and next-item reply timing', () => {
     expect(spoken).toEqual(['handoff-b']);
   });
 
-  it('holds a next-item reply while a participant resumes within the 0.9 s window', async () => {
+  it('holds a next-item reply while a participant resumes within the 0.6 s window', async () => {
     const { useCase, spoken } = build();
     useCase.onSpeechStarted();
     useCase.onUtterance('次の議題へ');

@@ -52,8 +52,13 @@ describe('parseFacilitatorConfig', () => {
 
   it.each([
     [
-      '08:59 in Japan time',
-      '2027-01-09T23:59:00Z',
+      '04:59 in Japan time',
+      '2027-01-09T19:59:00Z',
+      'こんばんは。本日の進行を担当します。',
+    ],
+    [
+      '05:00 in Japan time',
+      '2027-01-09T20:00:00Z',
       'おはようございます。本日の進行を担当します。',
     ],
     [
@@ -66,24 +71,58 @@ describe('parseFacilitatorConfig', () => {
       '2027-01-10T01:00:00Z',
       'こんにちは。本日の進行を担当します。',
     ],
+    [
+      '17:59 in Japan time',
+      '2027-01-10T08:59:00Z',
+      'こんにちは。本日の進行を担当します。',
+    ],
+    [
+      '18:00 in Japan time',
+      '2027-01-10T09:00:00Z',
+      'こんばんは。本日の進行を担当します。',
+    ],
+    [
+      '23:59 in Japan time',
+      '2027-01-10T14:59:00Z',
+      'こんばんは。本日の進行を担当します。',
+    ],
+    [
+      '00:00 in Japan time',
+      '2027-01-10T15:00:00Z',
+      'こんばんは。本日の進行を担当します。',
+    ],
   ])(
     'chooses the default greeting by the start time in Japan time (%s)',
     (_label, meetingStartAt, expectedGreeting) => {
-      expect(parse({ ...validRaw, meetingStartAt }).greetingText).toBe(
-        expectedGreeting,
-      );
+      const meetingEndAt = new Date(
+        Date.parse(meetingStartAt) + 60 * 60 * 1000,
+      ).toISOString();
+      expect(
+        parse({ ...validRaw, meetingStartAt, meetingEndAt }).greetingText,
+      ).toBe(expectedGreeting);
     },
   );
 
-  it('keeps an explicit greetingText when the meeting starts before 10:00 in Japan time', () => {
-    expect(
-      parse({
-        ...validRaw,
-        meetingStartAt: '2027-01-10T00:59:00Z',
-        greetingText: '開始します。',
-      }).greetingText,
-    ).toBe('開始します。');
-  });
+  it.each([
+    ['09:59 in Japan time', '2027-01-10T00:59:00Z'],
+    ['18:00 in Japan time', '2027-01-10T09:00:00Z'],
+    ['23:59 in Japan time', '2027-01-10T14:59:00Z'],
+  ])(
+    'keeps an explicit greetingText regardless of the start time (%s)',
+    (_label, meetingStartAt) => {
+      const meetingEndAt = new Date(
+        Date.parse(meetingStartAt) + 60 * 60 * 1000,
+      ).toISOString();
+      expect(
+        parse({
+          ...validRaw,
+          meetingStartAt,
+          meetingEndAt,
+          greetingText: '開始します。',
+        }).greetingText,
+      ).toBe('開始します。');
+    },
+  );
 
   it.each([
     ['not an object', 'x', 'must be a JSON object'],
