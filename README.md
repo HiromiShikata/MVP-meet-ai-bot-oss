@@ -354,9 +354,11 @@ virtual PipeWire devices, posts no chat notice, makes no re-join, and asks aloud
 Use only for approved trials with Chrome and `pw-dump`, `pw-cli`, and `pw-link` installed. Set `OPENAI_API_KEY` and supply
 `--voice-cost-limit-usd`. GPT-Live processes audio to obtain consent before
 recording. The bot first asks 「議事録の作成のために録画と文字起こしを行って良いでしょうか？」.
-It records and captions only when that is approved. After a refusal it asks
-「では文字起こしはよろしいでしょうか？」 and, when approved, captions without recording.
-A refusal to both ends the attempt. Each answer is saved to `voice-consent.jsonl`
+It records and captions only when that is approved. An answer that names only
+recording (for example 「録画してください」) allows recording alone; the bot then asks
+「では文字起こしはよろしいでしょうか？」 once, and nothing is recorded or captioned before that
+second answer. After a refusal it asks 「では文字起こしはよろしいでしょうか？」 and, when approved,
+captions without recording. A refusal to both ends the attempt. Each answer is saved to `voice-consent.jsonl`
 with the question it answers. It asks once more after an unclear reply or 30 seconds of
 silence. A complete answer that is clear for the question asked gets its reply 0.3 seconds
 after the later of the voice stop and the transcript; a partial or unclear answer waits

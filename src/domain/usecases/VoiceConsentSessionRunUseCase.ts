@@ -93,7 +93,12 @@ const normalizeQuestionGuardText = (text: string): string =>
     .replace(/[\p{P}\p{S}\s]/gu, '');
 
 type QuestionOutcome =
-  'ok' | 'refused' | 'both-refused' | 'undecided' | 'stopped';
+  | 'ok'
+  | 'refused'
+  | 'both-refused'
+  | 'recording-only'
+  | 'undecided'
+  | 'stopped';
 
 export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private readonly consentDecider = new VoiceConsentDecideUseCase();
@@ -225,7 +230,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
 
     if (captionWait !== undefined)
       await this.waitForCaptionObservation(captionWait);
-    const recording = await this.askQuestion(
+    let recording = await this.askQuestion(
       'recording-and-transcription',
       configuredLine(
         this.options.facilitator,
@@ -234,6 +239,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       ),
     );
     await greetingSpeech;
+    if (recording === 'recording-only') {
+      if (this.mustStop()) return this.finishNotGranted();
+      const transcription = await this.askQuestion(
+        'transcription',
+        configuredLine(
+          this.options.facilitator,
+          'consentTranscriptOnly',
+          TRANSCRIPTION_CONSENT_QUESTION,
+        ),
+      );
+      recording =
+        transcription === 'ok' && !this.mustStop() ? 'ok' : 'both-refused';
+    }
     if (recording === 'ok') {
       if (this.mustStop()) return this.finishNotGranted();
       let acknowledgement: Promise<void> | null = null;
@@ -528,6 +546,10 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           }
           return 'refused';
         }
+        const recordingOnlyAnswer =
+          question === 'recording-and-transcription' &&
+          classifiedAnswer.recording === 'ok' &&
+          classifiedAnswer.transcription === 'unclear';
         const acceptedReply =
           question === 'recording-and-transcription'
             ? combinedConsentReply(classifiedAnswer)
@@ -535,8 +557,10 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         answer = await this.attributeAnswer(
           reply,
           askedAtMs,
-          acceptedReply === 'ok',
+          acceptedReply === 'ok' || recordingOnlyAnswer,
         );
+        if (recordingOnlyAnswer && answer.participant === 'external')
+          return 'recording-only';
         event = {
           kind: 'reply',
           reply: this.consentReplyOf(

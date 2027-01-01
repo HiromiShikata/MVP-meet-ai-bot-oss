@@ -356,7 +356,7 @@ describe('VoiceConsentSessionRunUseCase configured lines', () => {
     session.replies = [
       {
         reply: 'ok',
-        utterance: '録画しても大丈夫です',
+        utterance: '録画も文字起こしも大丈夫です',
         atMs: 1_001,
       },
     ];

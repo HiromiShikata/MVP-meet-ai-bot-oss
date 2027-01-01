@@ -26,8 +26,15 @@ export const classifyConsentAnswer = (
     /文字起こし.{0,12}(結構|なし|不要|しない|無理|嫌|困|勘弁|遠慮|控え|避け|だめ|ダメ|駄目|不可|拒否|いりませ|いらない)/.test(
       text,
     );
+  const namesRecording = /録画/.test(text);
+  const namesTranscription = /文字起こし|議事録|録音/.test(text);
+  const plainApproval =
+    !namesRecording &&
+    !namesTranscription &&
+    /^(大丈夫です|いいです|よろしいです|お願いします)$/.test(text);
   const recordingApproved =
     (clearYes ||
+      plainApproval ||
       /^(はい|ええ|うん).*(いいよ|いいです|よい|良い|よろしい|どうぞ|お願い|オーケー|ok|okay|了解)/i.test(
         text,
       ) ||
@@ -37,7 +44,10 @@ export const classifyConsentAnswer = (
     !recordingRefused;
   const recordingOnly =
     /録画.{0,6}(だけ|のみ)/.test(text) ||
-    (/録画は/.test(text) && !/^(はい|ええ|うん)|お願い|どうぞ|了解/.test(text));
+    (namesRecording &&
+      !namesTranscription &&
+      !/^(はい|ええ|うん)/.test(text) &&
+      recordingApproved);
   const transcriptionApproved =
     /文字起こし.{0,12}(大丈夫|お願いします|して|どうぞ|許可|よい|良い|ok|オーケー)/i.test(
       text,

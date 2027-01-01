@@ -92,7 +92,7 @@ describe('classifyConsentAnswer', () => {
       { recording: 'refused', transcription: 'ok' },
     ],
     ['結構です', { recording: 'unclear', transcription: 'unclear' }],
-    ['大丈夫です', { recording: 'unclear', transcription: 'unclear' }],
+    ['大丈夫です', { recording: 'ok', transcription: 'ok' }],
     ['何に使うんですか', { recording: 'unclear', transcription: 'unclear' }],
   ])('classifies %j as %j', (utterance, expected) => {
     expect(

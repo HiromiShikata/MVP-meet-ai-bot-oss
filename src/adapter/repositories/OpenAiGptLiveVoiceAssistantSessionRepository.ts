@@ -35,11 +35,24 @@ export const PRECEDING_VOICE_TAIL_MAX_MS = 500;
 const isCompleteSentence = (transcript: string): boolean =>
   /(?:です|ます|ません|ください|しょう)(?:。)?$/.test(transcript.trim());
 
+const isRecordingOnlyApproval = (transcript: string): boolean => {
+  const answer = classifyConsentAnswer(
+    transcript,
+    'recording-and-transcription',
+  );
+  return answer.recording === 'ok' && answer.transcription === 'unclear';
+};
+
 export const isFastAnswer = (
   transcript: string,
   awaitedConsentQuestion: VoiceConsentQuestion | null,
 ): boolean => {
   const trimmed = transcript.trim();
+  if (
+    awaitedConsentQuestion === 'recording-and-transcription' &&
+    isRecordingOnlyApproval(trimmed)
+  )
+    return true;
   if (!isCompleteSentence(trimmed)) return false;
   if (isStopRecordingRequest(trimmed)) return true;
   if (awaitedConsentQuestion === null) return true;

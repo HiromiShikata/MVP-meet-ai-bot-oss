@@ -491,7 +491,10 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
       const useCase = run(session, [], {
         recorder,
         conversationRecorder,
-        captions: [{ speaker: 'Guest Taro', text: utterance }],
+        captions: [
+          { speaker: 'Guest Taro', text: utterance },
+          { speaker: 'Guest Taro', text: 'はい' },
+        ],
       });
 
       await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
