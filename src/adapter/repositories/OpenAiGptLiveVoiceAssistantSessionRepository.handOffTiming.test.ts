@@ -140,7 +140,9 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository agenda hand-off timing', 
     await jest.advanceTimersByTimeAsync(0);
     await tickAt(facilitator, baseMs, 1136);
 
-    const sentAtMs = spoken.find((line) => line.text === 'Second hand-off')?.atMs;
+    const sentAtMs = spoken.find(
+      (line) => line.text === 'Second hand-off',
+    )?.atMs;
     expect(sentAtMs).toBeDefined();
     expect(sentAtMs ?? -1).toBeGreaterThanOrEqual(baseMs + 1136);
     expect(sentAtMs ?? -1).toBeLessThanOrEqual(baseMs + 1136 + 50);
