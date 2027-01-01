@@ -1,10 +1,8 @@
 import { FacilitatorConfig } from '../../domain/entities/FacilitatorConfig';
 import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
 import {
-  CLOSING_AFTER_SENTENCE_VOICE_MS,
   FACILITATION_TICK_MS,
   FacilitationRunUseCase,
-  QUEUED_LINE_AFTER_BOT_VOICE_MS,
 } from '../../domain/usecases/FacilitationRunUseCase';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 import { OpenAiGptLiveVoiceAssistantSessionRepository } from './OpenAiGptLiveVoiceAssistantSessionRepository';
@@ -119,7 +117,7 @@ describe('facilitation timing with the session repository and the use case', () 
     jest.useRealTimers();
   });
 
-  it('sends the agenda hand-off request at most 700 ms after the customer voice stops', async () => {
+  it('sends the agenda hand-off request within one tick of the transcript that completes it', async () => {
     const harness = await buildHarness(30 * 60000);
     const { transport, recorded, advanceTo, ticker } = harness;
     try {
@@ -136,7 +134,10 @@ describe('facilitation timing with the session repository and the use case', () 
       const sent = sentFacilitationLines(recorded);
       expect(sent).toHaveLength(1);
       const sentAtMs = sent[0].sentAtMs as number;
-      expect(sentAtMs - VOICE_STOP_AT_MS).toBeLessThanOrEqual(700);
+      expect(sentAtMs - CUSTOMER_TRANSCRIPT_AT_MS).toBeGreaterThanOrEqual(0);
+      expect(sentAtMs - CUSTOMER_TRANSCRIPT_AT_MS).toBeLessThanOrEqual(
+        FACILITATION_TICK_MS,
+      );
     } finally {
       clearInterval(ticker);
     }
@@ -145,12 +146,12 @@ describe('facilitation timing with the session repository and the use case', () 
   it.each([
     {
       answer: 'ありがとうございました。',
-      gapMs: CLOSING_AFTER_SENTENCE_VOICE_MS,
+      gapMs: 400,
       case: 'the answer ends a sentence',
     },
     {
       answer: '次の議題に進みますので',
-      gapMs: QUEUED_LINE_AFTER_BOT_VOICE_MS,
+      gapMs: 1000,
       case: 'the answer stops mid-sentence',
     },
   ])(

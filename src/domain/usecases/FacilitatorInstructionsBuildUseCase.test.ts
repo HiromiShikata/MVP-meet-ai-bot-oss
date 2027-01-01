@@ -283,6 +283,18 @@ describe('buildFacilitatorInstructions', () => {
   );
 });
 
+describe('end time question instruction', () => {
+  it('gives the end time as a sentence to read out at once, without a preamble', () => {
+    const instructions = buildFacilitatorInstructions({
+      ...config,
+      meetingEndAtMs: Date.UTC(2027, 0, 1, 13, 47),
+    });
+    expect(instructions).toContain(
+      '終了時刻を尋ねられたら、前置きを言わず、次の文をそのまま読んでください。「会議は午後10時47分までです。」',
+    );
+  });
+});
+
 describe('quiet voice instruction', () => {
   it('states the exact quiet-wait rule', () => {
     expect(buildFacilitatorInstructions(config)).toContain(
