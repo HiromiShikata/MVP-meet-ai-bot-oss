@@ -8,6 +8,7 @@ import {
   TRANSCRIPT_SETTLE_MS,
 } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
+import { isFastAnswer } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
 import { ConversationRecordUseCase } from '../../domain/usecases/ConversationRecordUseCase';
 import {
@@ -2757,5 +2758,20 @@ describe('consent answer settle timing', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('isFastAnswer for a recording-only consent answer', () => {
+  it.each(['録画してください', '録画OK', '録画お願いします', '録画OKです'])(
+    'treats %s as a decided answer without waiting for a complete sentence',
+    (transcript) => {
+      expect(isFastAnswer(transcript, 'recording-and-transcription')).toBe(
+        true,
+      );
+    },
+  );
+
+  it('does not treat an undecided fragment as a decided answer', () => {
+    expect(isFastAnswer('録画', 'recording-and-transcription')).toBe(false);
   });
 });

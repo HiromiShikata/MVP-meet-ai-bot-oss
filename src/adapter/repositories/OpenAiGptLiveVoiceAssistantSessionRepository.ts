@@ -35,7 +35,7 @@ export const PRECEDING_VOICE_TAIL_MAX_MS = 500;
 const isCompleteSentence = (transcript: string): boolean =>
   /(?:です|ます|ません|ください|しょう)(?:。)?$/.test(transcript.trim());
 
-const isFastAnswer = (
+export const isFastAnswer = (
   transcript: string,
   awaitedConsentQuestion: VoiceConsentQuestion | null,
 ): boolean => {

@@ -38,7 +38,7 @@ describe('classifyConsentAnswer', () => {
       transcription: 'ok',
     },
     { utterance: '結構です', recording: 'unclear', transcription: 'unclear' },
-    { utterance: '大丈夫です', recording: 'unclear', transcription: 'unclear' },
+    { utterance: '大丈夫です', recording: 'ok', transcription: 'ok' },
     {
       utterance: '何に使うんですか',
       recording: 'unclear',
@@ -81,6 +81,48 @@ describe('classifyConsentAnswer', () => {
       ).toEqual({ recording: 'refused', transcription: 'unclear' });
     },
   );
+});
+
+describe('classifyConsentAnswer recording-only approvals', () => {
+  it.each([
+    '録画してください',
+    '録画してお願いします',
+    '録画大丈夫です',
+    '録画OKです',
+    '録画お願いします',
+    '録画だけお願いします',
+    '録画は大丈夫です',
+    '録画して大丈夫です。お願いします',
+    '録画しても大丈夫です',
+  ])(
+    'grants recording only and leaves transcription undecided: %s',
+    (utterance) => {
+      expect(
+        classifyConsentAnswer(utterance, 'recording-and-transcription'),
+      ).toEqual({ recording: 'ok', transcription: 'unclear' });
+    },
+  );
+
+  it.each([
+    'はい',
+    'はい、お願いします',
+    '大丈夫です',
+    '録画と文字起こしどちらも大丈夫です',
+    '録画も文字起こしも大丈夫です',
+  ])('grants both for a plain or complete approval: %s', (utterance) => {
+    expect(
+      classifyConsentAnswer(utterance, 'recording-and-transcription'),
+    ).toEqual({ recording: 'ok', transcription: 'ok' });
+  });
+
+  it('keeps a refusal of transcription from the recording-only approval', () => {
+    expect(
+      classifyConsentAnswer(
+        '録画は大丈夫です。文字起こしはいりません',
+        'recording-and-transcription',
+      ),
+    ).toEqual({ recording: 'ok', transcription: 'refused' });
+  });
 });
 
 describe('classifyConsentAnswer realistic phrasings', () => {

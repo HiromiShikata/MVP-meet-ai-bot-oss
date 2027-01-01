@@ -467,6 +467,112 @@ describe('VoiceConsentSessionRunUseCase two-question consent', () => {
     expect(conversationRecorder.grantConsent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { utterance: '録画してください' },
+    { utterance: '録画OKです' },
+    { utterance: '録画しても大丈夫です' },
+  ])(
+    'asks the transcription question once after a recording-only approval and starts both on an ok: $utterance',
+    async ({ utterance }) => {
+      const session = new FakeSession();
+      const recorder = { start: jest.fn(async () => undefined) };
+      const conversationRecorder = {
+        noteCaption: () => undefined,
+        noteSpeech: () => undefined,
+        noteRecordingStarted: () => undefined,
+        grantConsent: jest.fn(async () => undefined),
+        discard: async () => undefined,
+        flush: async () => undefined,
+      };
+      session.replies = [
+        { reply: 'ok', utterance, atMs: 1100 },
+        { reply: 'ok', utterance: 'はい', atMs: 1200 },
+      ];
+      const useCase = run(session, [], {
+        recorder,
+        conversationRecorder,
+        captions: [{ speaker: 'Guest Taro', text: utterance }],
+      });
+
+      await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+      expect(session.spoken).toEqual([
+        RECORDING_CONSENT_QUESTION,
+        TRANSCRIPTION_CONSENT_QUESTION,
+        'ありがとうございます。では開始させていただきます。',
+      ]);
+      expect(recorder.start).toHaveBeenCalledTimes(1);
+      expect(conversationRecorder.grantConsent).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('starts no recording and ends not granted when the recording-only approval is followed by a refusal of transcription', async () => {
+    const session = new FakeSession();
+    const recorder = { start: jest.fn(async () => undefined) };
+    const conversationRecorder = {
+      noteCaption: () => undefined,
+      noteSpeech: () => undefined,
+      noteRecordingStarted: () => undefined,
+      grantConsent: jest.fn(async () => undefined),
+      discard: async () => undefined,
+      flush: async () => undefined,
+    };
+    session.replies = [
+      { reply: 'ok', utterance: '録画してください', atMs: 1100 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1200 },
+    ];
+    const useCase = run(session, [], {
+      recorder,
+      conversationRecorder,
+      captions: [{ speaker: 'Guest Taro', text: '録画してください' }],
+    });
+
+    await expect(useCase.requestRecordingConsent()).resolves.toBe(
+      'not-granted',
+    );
+    expect(recorder.start).not.toHaveBeenCalled();
+    expect(conversationRecorder.grantConsent).not.toHaveBeenCalled();
+    expect(session.spoken).toEqual([
+      RECORDING_CONSENT_QUESTION,
+      TRANSCRIPTION_CONSENT_QUESTION,
+      '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+    ]);
+  });
+
+  it('records nothing and does not start when the transcription question after a recording-only approval gets no clear answer', async () => {
+    const session = new FakeSession();
+    const recorder = { start: jest.fn(async () => undefined) };
+    const conversationRecorder = {
+      noteCaption: () => undefined,
+      noteSpeech: () => undefined,
+      noteRecordingStarted: () => undefined,
+      grantConsent: jest.fn(async () => undefined),
+      discard: async () => undefined,
+      flush: async () => undefined,
+    };
+    session.replies = [
+      { reply: 'ok', utterance: '録画してください', atMs: 1100 },
+      { reply: 'unclear', utterance: 'うーん', atMs: 1200 },
+      { reply: 'unclear', utterance: 'うーん', atMs: 1300 },
+    ];
+    const useCase = run(session, [], {
+      recorder,
+      conversationRecorder,
+      captions: [{ speaker: 'Guest Taro', text: '録画してください' }],
+    });
+
+    await expect(useCase.requestRecordingConsent()).resolves.not.toBe(
+      'granted',
+    );
+    expect(recorder.start).not.toHaveBeenCalled();
+    expect(conversationRecorder.grantConsent).not.toHaveBeenCalled();
+    expect(session.spoken).not.toContain(
+      'ありがとうございます。では開始させていただきます。',
+    );
+    expect(
+      session.spoken.filter((text) => text === RECORDING_CONSENT_QUESTION),
+    ).toHaveLength(1);
+  });
+
   it('does not close the meeting until the refusal farewell has finished speaking', async () => {
     const order: string[] = [];
     const session = new FakeSession();
