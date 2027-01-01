@@ -29,7 +29,7 @@ export const buildFacilitatorInstructions = (
     config.spokenLines?.askedIfRobot?.trim() || 'はい、ロボットです';
   const sharedRules = SHARED_RULES.replace(
     '「はい、ロボットです」',
-    `「${robotAnswer}」`,
+    () => `「${robotAnswer}」`,
   );
   const agenda = config.agenda.map((item) => item.title).join('、');
   const currentAgenda = config.agenda[0]?.title ?? 'なし';
