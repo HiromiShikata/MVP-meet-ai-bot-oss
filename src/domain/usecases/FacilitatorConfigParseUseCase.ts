@@ -120,15 +120,24 @@ const parseNameList = (
 };
 
 const JAPAN_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
-const MORNING_GREETING_BEFORE_JST_HOUR = 10;
+const MORNING_GREETING_FROM_JST_HOUR = 5;
+const AFTERNOON_GREETING_FROM_JST_HOUR = 10;
+const EVENING_GREETING_FROM_JST_HOUR = 18;
 
 const defaultGreetingText = (meetingStartAtMs: number): string => {
   const japanHour = new Date(
     meetingStartAtMs + JAPAN_UTC_OFFSET_MS,
   ).getUTCHours();
-  return japanHour < MORNING_GREETING_BEFORE_JST_HOUR
-    ? 'おはようございます。本日の進行を担当します。'
-    : 'こんにちは。本日の進行を担当します。';
+  if (
+    japanHour >= EVENING_GREETING_FROM_JST_HOUR ||
+    japanHour < MORNING_GREETING_FROM_JST_HOUR
+  ) {
+    return 'こんばんは。本日の進行を担当します。';
+  }
+  if (japanHour < AFTERNOON_GREETING_FROM_JST_HOUR) {
+    return 'おはようございます。本日の進行を担当します。';
+  }
+  return 'こんにちは。本日の進行を担当します。';
 };
 
 export const parseFacilitatorConfig = (

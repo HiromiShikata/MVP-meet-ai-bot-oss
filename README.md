@@ -366,14 +366,19 @@ greets before the consent question, waits until `meetingStartAtMs` before joinin
 announces the remaining time `timeAnnouncementMinutesBeforeEnd` minutes before the end
 (defaults 10 and 5), hands off the next agenda item when a participant asks for the
 next item (「次の議題」「次へ」), and reads the closing at the end. The default greeting is
-「おはようございます。本日の進行を担当します。」 when the meeting starts before 10:00 in Japan
-time, and 「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces both.
+「おはようございます。本日の進行を担当します。」 when the meeting starts from 05:00 to 09:59 in Japan
+time, 「こんばんは。本日の進行を担当します。」 from 18:00 to 04:59, and
+「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces all three.
 It holds each line back so it does not talk over a participant:
 - The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
-- The closing waits for 1.0 second of quiet after the last speech, starts once the meeting
-  end time has passed, and is not spoken while an answer is owed or a participant is speaking.
-- A next-item reply waits 0.4 seconds after the last transcript and at least 0.9 seconds after
-  the participant's voice stopped; a participant who resumes speaking holds it again.
+- The closing waits for 0.7 seconds of quiet after the last speech, starts once the meeting
+  end time has passed, and is not spoken while an answer is owed, a participant is speaking,
+  or the bot's voice is playing or ended less than 1.0 second earlier, including a short pause
+  inside either one.
+- A next-item reply waits 0.2 seconds after the last transcript and at least 0.6 seconds after
+  the participant's voice stopped; a participant who resumes speaking holds it again. It is
+  not spoken while the participant is speaking, or while the bot's voice is playing or ended
+  less than 1.0 second earlier, including a short pause inside either one.
 The facilitator checks the conversation every 50 milliseconds. It never posts in chat.
 Consent is attributed to the speaker of the Meet caption row that carries the answer.
 The bot's own name is taken from `botSpeakerName`; `internalSpeakerNames` is the list of

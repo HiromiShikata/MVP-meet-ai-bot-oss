@@ -1039,7 +1039,7 @@ describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
     }
   };
 
-  it('sends the next-item reply 0.4 s after the last transcript, with the voice stop taken only from the stop event', async () => {
+  it('sends the next-item reply 0.2 s after the last transcript, with the voice stop taken only from the stop event', async () => {
     const nowMs = { value: 22900 };
     const { session, useCase } = await startConsentWithListeners(nowMs);
     const spokenAt: number[] = [];
@@ -1092,10 +1092,10 @@ describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
     });
     await tickRange(useCase, nowMs, 24230, 24400);
 
-    expect(spokenAt).toEqual([24330]);
+    expect(spokenAt).toEqual([24230]);
   });
 
-  it('holds the next-item reply while the participant resumes, until 0.9 s after the new voice stop', async () => {
+  it('holds the next-item reply while the participant resumes, until 0.6 s after the new voice stop', async () => {
     const nowMs = { value: 22900 };
     const { session, useCase } = await startConsentWithListeners(nowMs);
     const spokenAt: number[] = [];
@@ -1127,41 +1127,31 @@ describe('VoiceConsentSessionRunUseCase next-item reply timing', () => {
       startedAtMs: 22900,
       completed: false,
     });
-    nowMs.value = 24230;
+    nowMs.value = 23950;
+    session.speechListener?.({
+      speechId: 'turn-2',
+      speakerRole: 'participant',
+      text: '',
+      startedAtMs: 23950,
+      completed: false,
+    });
+    await tickRange(useCase, nowMs, 23950, 24130);
+    expect(spokenAt).toEqual([]);
+
+    nowMs.value = 24200;
     session.listener?.({
       utterance: '次の議題に進みましょう',
     } as VoiceUtterance);
     session.speechListener?.({
-      speechId: 'turn-1',
-      speakerRole: 'participant',
-      text: '次の議題に進みましょう',
-      startedAtMs: 22900,
-      completed: true,
-    });
-    await tickRange(useCase, nowMs, 24230, 24280);
-
-    nowMs.value = 24300;
-    session.speechListener?.({
       speechId: 'turn-2',
       speakerRole: 'participant',
       text: '',
-      startedAtMs: 24300,
-      completed: false,
-    });
-    await tickRange(useCase, nowMs, 24300, 24550);
-    expect(spokenAt).toEqual([]);
-
-    nowMs.value = 24600;
-    session.speechListener?.({
-      speechId: 'turn-2',
-      speakerRole: 'participant',
-      text: '',
-      startedAtMs: 24600,
+      startedAtMs: 24200,
       completed: true,
     });
-    await tickRange(useCase, nowMs, 24600, 25600);
+    await tickRange(useCase, nowMs, 24200, 25000);
 
-    expect(spokenAt).toEqual([25500]);
+    expect(spokenAt).toEqual([24800]);
   });
 });
 

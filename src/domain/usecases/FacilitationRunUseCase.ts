@@ -2,9 +2,9 @@ import { FacilitatorConfig } from '../entities/FacilitatorConfig';
 import { decideTimeAnnouncements } from './FacilitatorTimeAnnouncementDecideUseCase';
 
 export const FACILITATION_QUIET_MS = 1500;
-export const CLOSING_QUIET_MS = 1000;
-export const REPLY_QUIET_MS = 400;
-export const REPLY_AFTER_VOICE_STOP_MS = 900;
+export const CLOSING_QUIET_MS = 700;
+export const REPLY_QUIET_MS = 200;
+export const REPLY_AFTER_VOICE_STOP_MS = 600;
 export const FACILITATION_TICK_MS = 50;
 export const ANSWER_WAIT_MS = 6000;
 export const WORDLESS_VOICE_LIMIT_MS = 6000;
