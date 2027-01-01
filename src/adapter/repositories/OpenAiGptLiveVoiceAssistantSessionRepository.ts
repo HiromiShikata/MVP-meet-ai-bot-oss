@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
+import { VoiceConsentQuestion } from '../../domain/entities/VoiceConsentRecord';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
 import { isAgendaHandOffRequest } from '../../domain/usecases/FacilitationRunUseCase';
+import { isStopRecordingRequest } from '../../domain/usecases/VoiceConsentSessionRunUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
@@ -31,6 +33,25 @@ export const PRECEDING_VOICE_TAIL_MAX_MS = 500;
 
 const isCompleteSentence = (transcript: string): boolean =>
   /(?:です|ます|ません|ください|しょう)(?:。)?$/.test(transcript.trim());
+
+// A complete answer is fast only when it is clear for the consent question that
+// is actually asked. While no consent answer is awaited, any complete sentence is fast.
+const isFastAnswer = (
+  transcript: string,
+  awaitedConsentQuestion: VoiceConsentQuestion | null,
+): boolean => {
+  const trimmed = transcript.trim();
+  if (!isCompleteSentence(trimmed)) return false;
+  if (isStopRecordingRequest(trimmed)) return true;
+  if (awaitedConsentQuestion === null) return true;
+  if (awaitedConsentQuestion === 'transcription')
+    return (
+      classifyConsentAnswer(trimmed, 'transcription').transcription !==
+      'unclear'
+    );
+  const answer = classifyConsentAnswer(trimmed, 'recording-and-transcription');
+  return answer.recording !== 'unclear' || answer.transcription !== 'unclear';
+};
 
 const isBackchannel = (text: string): boolean =>
   /^(?:(?:はい|ええ|うん)[\s、。,.!?！？]*)+$/u.test(text);
@@ -123,6 +144,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private pendingReplies: VoiceConsentReplyEvent[] = [];
   private waitingReply: ((reply: VoiceConsentReplyEvent) => void) | null = null;
   private collecting = false;
+  private consentQuestion: VoiceConsentQuestion = 'recording-and-transcription';
   private transcriptBuffer = '';
   private utteranceListener: ((event: VoiceUtterance) => void) | null = null;
   private speechActivityListener: (() => void) | null = null;
@@ -415,6 +437,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   waitForConsentReply = (
     timeoutMs: number,
+    question: VoiceConsentQuestion = 'recording-and-transcription',
   ): Promise<VoiceConsentReplyEvent | null> =>
     new Promise((resolve) => {
       let settled = false;
@@ -438,6 +461,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         return;
       }
       this.collecting = true;
+      this.consentQuestion = question;
       this.waitingReply = finish;
     });
   billedSeconds = (): number => this.options.transport.billedSeconds();
@@ -573,6 +597,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         startedAtMs: Date.now(),
         completed: false,
       });
+      if (this.callerSpeechSettleTimer !== null)
+        this.armCallerSpeechSettleTimer(MAX_ACTIVE_SPEECH_SETTLE_MS);
       this.scheduleTranscriptSettle();
       return;
     }
@@ -590,6 +616,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.inputFrameSpeechId = null;
       }
       this.scheduleTranscriptSettle();
+      if (this.callerSpeechSettleTimer !== null && this.transcriptBuffer !== '')
+        this.resetCallerSpeechSettleTimer();
       return;
     }
     if (event.type === 'local.output_speech.started') {
@@ -1125,20 +1153,12 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     });
   };
 
+  private awaitedConsentQuestion = (): VoiceConsentQuestion | null =>
+    this.collecting ? this.consentQuestion : null;
+
   private scheduleTranscriptSettle = (): void => {
     if (this.transcriptBuffer === '') return;
     this.clearSettleTimer();
-    const finished = isCompleteSentence(this.transcriptBuffer);
-    const classifiedAnswer = classifyConsentAnswer(
-      this.transcriptBuffer.trim(),
-      'recording-and-transcription',
-    );
-    const decisive =
-      (classifiedAnswer.recording === 'ok' &&
-        classifiedAnswer.transcription === 'ok') ||
-      (classifiedAnswer.recording === 'refused' &&
-        classifiedAnswer.transcription === 'refused') ||
-      isAgendaHandOffRequest(this.transcriptBuffer);
     let delay = TRANSCRIPT_SETTLE_MS;
     if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
     else if (
@@ -1148,7 +1168,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       delay = 0;
     else if (
       this.inputSpeechStoppedAtMs !== null &&
-      (decisive || finished) &&
+      isFastAnswer(this.transcriptBuffer, this.awaitedConsentQuestion()) &&
       this.lastInputTranscriptAtMs !== null
     ) {
       const elapsed =
@@ -1200,6 +1220,15 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   };
 
   private resetCallerSpeechSettleTimer = (): void => {
+    const delay =
+      this.inputSpeechStoppedAtMs !== null &&
+      isFastAnswer(this.transcriptBuffer, this.awaitedConsentQuestion())
+        ? COMPLETE_ANSWER_SETTLE_MS
+        : TRANSCRIPT_SETTLE_MS;
+    this.armCallerSpeechSettleTimer(delay);
+  };
+
+  private armCallerSpeechSettleTimer = (delay: number): void => {
     if (this.callerSpeechSettleTimer !== null)
       clearTimeout(this.callerSpeechSettleTimer);
     if (this.callerSpeechSettling === null) {
@@ -1207,17 +1236,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.callerSpeechSettled = resolve;
       });
     }
-    const classifiedAnswer = classifyConsentAnswer(
-      this.transcriptBuffer.trim(),
-      'recording-and-transcription',
-    );
-    const answerIsClear =
-      classifiedAnswer.recording !== 'unclear' ||
-      classifiedAnswer.transcription !== 'unclear';
-    const delay =
-      this.inputSpeechStoppedAtMs !== null && answerIsClear
-        ? COMPLETE_ANSWER_SETTLE_MS
-        : TRANSCRIPT_SETTLE_MS;
     this.callerSpeechSettleTimer = setTimeout(() => {
       this.callerSpeechSettleTimer = null;
       const settled = this.callerSpeechSettled;

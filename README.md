@@ -358,7 +358,10 @@ It records and captions only when that is approved. After a refusal it asks
 「では文字起こしはよろしいでしょうか？」 and, when approved, captions without recording.
 A refusal to both ends the attempt. Each answer is saved to `voice-consent.jsonl`
 with the question it answers. It asks once more after an unclear reply or 30 seconds of
-silence. The bot introduces itself with the facilitator name and company from
+silence. A complete answer that is clear for the question asked gets its reply 0.3 seconds
+after the later of the voice stop and the transcript; a partial or unclear answer waits
+1.5 seconds of quiet as before, and a participant who starts speaking again holds the reply
+until the next quiet moment. The bot introduces itself with the facilitator name and company from
 `--facilitator-config` and says it is a robot when asked. The voice session
 uses a duration-based cost estimate, not a provider-enforced spending cap.
 The facilitator runs the timeline from `--facilitator-config` during the meeting: it

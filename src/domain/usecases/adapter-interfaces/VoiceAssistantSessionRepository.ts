@@ -1,5 +1,6 @@
 import { VoiceSpeech } from '../../entities/VoiceSpeech';
 import { VoiceConsentReply } from '../../entities/VoiceConsentReply';
+import { VoiceConsentQuestion } from '../../entities/VoiceConsentRecord';
 
 export type VoiceConsentReplyEvent = {
   reply: VoiceConsentReply;
@@ -28,6 +29,7 @@ export interface VoiceAssistantSessionRepository {
   appendInstructions(text: string): void;
   waitForConsentReply: (
     timeoutMs: number,
+    question?: VoiceConsentQuestion,
   ) => Promise<VoiceConsentReplyEvent | null>;
   listenForUtterances: (handler: (event: VoiceUtterance) => void) => void;
   listenForSpeechActivity: (handler: () => void) => void;

@@ -2667,6 +2667,33 @@ describe('consent answer settle timing', () => {
     },
   );
 
+  it('keeps the current wait when a recording-only refusal answers the transcription-only question', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      let reply: unknown;
+      void repository
+        .waitForConsentReply(30000, 'transcription')
+        .then((value) => (reply = value));
+      transport.handler?.({ type: 'local.input_speech.started' });
+      transport.handler?.({ type: 'local.input_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(700);
+      transport.handler?.({
+        type: 'session.input_transcript.delta',
+        delta: '録画は結構です。',
+      });
+
+      await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS - 1);
+      expect(reply).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(reply).not.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps the current wait while the answer meaning is unclear', async () => {
     jest.useFakeTimers();
     try {

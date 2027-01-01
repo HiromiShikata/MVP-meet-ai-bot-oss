@@ -404,7 +404,10 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           askedAtMs + VOICE_CONSENT_NO_ANSWER_TIMEOUT_MS - this.options.now(),
         ),
       );
-      const reply = await this.options.session.waitForConsentReply(timeoutMs);
+      const reply = await this.options.session.waitForConsentReply(
+        timeoutMs,
+        question,
+      );
       const otherParticipantCount =
         await this.options.participantDirectory?.countOtherParticipants?.();
       if (otherParticipantCount === 0) return 'stopped';
