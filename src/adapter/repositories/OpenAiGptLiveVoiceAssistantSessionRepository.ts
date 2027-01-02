@@ -230,6 +230,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private outputTranscriptSettled: (() => void) | null = null;
   private inputSpeechActive = false;
   private closingInterrupted = false;
+  private closingResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private facilitationSendRetryTimer: ReturnType<typeof setTimeout> | null =
     null;
   private participantSpeechSinceReAsk: boolean | null = null;
@@ -258,6 +259,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private outputSpeechActive = false;
   private outputSpeechMuted = false;
   private outputSpeechMuteUtterance = false;
+  private interruptedClosingTranscript = '';
   private outputSpeechFrameHeld = false;
   private lastExclusiveSpeechText: string | null = null;
   private exclusiveSpeechOutputOpen = false;
@@ -560,6 +562,10 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       clearTimeout(this.facilitationSendRetryTimer);
       this.facilitationSendRetryTimer = null;
     }
+    if (this.closingResumeTimer !== null) {
+      clearTimeout(this.closingResumeTimer);
+      this.closingResumeTimer = null;
+    }
     return (this.closePromise ??= this.shutdown());
   };
 
@@ -664,6 +670,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         !this.speechStopped
       )
         this.closingInterrupted = true;
+      if (this.closingInterrupted)
+        this.interruptedClosingTranscript = this.pendingSpeechTranscript;
       if (this.exclusiveSpeech && this.lastExclusiveSpeechText !== null)
         this.updateExclusiveSpeechMute('participant-speech-started');
       this.participantTurnBeforeConsentVoice =
@@ -713,6 +721,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     }
     if (event.type === 'local.output_speech.started') {
       this.outputSpeechActive = true;
+      this.outputSpeechStartedAtMs = Date.now();
       if (
         this.speechRequest !== null &&
         isConsentQuestionText(this.speechRequest.text)
@@ -788,6 +797,13 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.outputFrameSpeechId = null;
       }
       if (this.speechStarted) this.markSpeechStopped();
+      if (this.closingInterrupted) {
+        if (this.closingResumeTimer !== null) {
+          clearTimeout(this.closingResumeTimer);
+          this.closingResumeTimer = null;
+        }
+        this.repeatInterruptedClosing();
+      }
       return;
     }
     if (event.type === 'session.input_transcript.delta') {
@@ -961,7 +977,6 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       this.speechCompletionTimer = null;
     }
     if (this.closingInterrupted) {
-      this.closingInterrupted = false;
       this.repeatInterruptedClosing();
       return;
     }
@@ -1070,11 +1085,55 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     this.speechCompletion = null;
     this.pendingSpeechText = null;
     if (request === null || this.closed) {
+      this.closingInterrupted = false;
       completion?.();
       return;
     }
-    this.queuedSpeech.unshift({ ...request, reinstructed: false });
+    const resumeAtMs = (this.inputSpeechStoppedAtMs ?? Date.now()) + 2000;
+    if (
+      this.inputSpeechActive ||
+      this.outputSpeechActive ||
+      this.botTranscriptSettleTimer !== null ||
+      Date.now() < resumeAtMs
+    ) {
+      this.closingResumeTimer ??= setTimeout(
+        () => {
+          this.closingResumeTimer = null;
+          this.repeatInterruptedClosing();
+        },
+        Date.now() < resumeAtMs ? resumeAtMs - Date.now() : 50,
+      );
+      return;
+    }
+    const resumedText = this.resumedClosingText(request.text);
+    this.closingInterrupted = false;
+    this.queuedSpeech.unshift({
+      ...request,
+      text: resumedText,
+      reinstructed: false,
+    });
     void this.startNextSpeech();
+  };
+
+  private resumedClosingText = (requestedText: string): string => {
+    const transcript =
+      this.interruptedClosingTranscript ||
+      this.instructedSpeechReport?.transcript ||
+      '';
+    if (transcript === '') return requestedText;
+    const sentencePattern = /.*?(?:[。．！？!?]|$)/gu;
+    let transcriptPosition = 0;
+    for (const sentence of requestedText.matchAll(sentencePattern)) {
+      const sentenceText = sentence[0];
+      if (sentenceText === '') break;
+      const normalizedSentence = normalizeSpeechText(sentenceText);
+      const normalizedTranscript =
+        normalizeSpeechText(transcript).slice(transcriptPosition);
+      if (!normalizedTranscript.includes(normalizedSentence))
+        return requestedText.slice(sentence.index ?? 0);
+      transcriptPosition += normalizedSentence.length;
+    }
+    return requestedText;
   };
 
   private reinstructUnheardSpeech = (): boolean => {
