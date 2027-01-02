@@ -3,7 +3,7 @@ import {
   buildLiveSessionRequestBody,
 } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import type { GptLiveAudioTransport } from './GptLiveAudioTransport';
-import type { FacilitatorVoiceSetting } from '../../domain/entities/FacilitatorVoice';
+import type { FacilitatorVoice } from '../../domain/entities/FacilitatorVoice';
 
 class TransportFake implements GptLiveAudioTransport {
   handler: ((event: Record<string, unknown>) => void) | null = null;
@@ -31,11 +31,7 @@ const response = (): Response =>
   }) as Response;
 
 describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => {
-  const voiceCases: [
-    string,
-    FacilitatorVoiceSetting | undefined,
-    string,
-  ][] = [
+  const voiceCases: [string, FacilitatorVoice | undefined, string][] = [
     ['no voice is configured', undefined, 'harema'],
     ['a built-in voice name is configured', 'cedar', 'cedar'],
   ];

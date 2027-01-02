@@ -78,5 +78,4 @@ describe('buildFacilitatorInstructions configured lines', () => {
       );
     },
   );
-
 });
