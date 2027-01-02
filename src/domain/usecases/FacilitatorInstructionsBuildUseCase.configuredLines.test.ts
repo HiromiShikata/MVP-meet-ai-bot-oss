@@ -45,6 +45,18 @@ describe('buildFacilitatorInstructions configured lines', () => {
     ['with configuration', config],
     ['without configuration', null],
   ])(
+    'opens the speaking rules with the unbroken-delivery instruction (%s)',
+    (_label, input) => {
+      expect(buildFacilitatorInstructions(input)).toContain(
+        '句読点で止まらず、息継ぎもせず、一気に話してください。標準語で、会社員が社内の会議で用件を急いで同僚に伝えるときの早口で話してください。',
+      );
+    },
+  );
+
+  it.each([
+    ['with configuration', config],
+    ['without configuration', null],
+  ])(
     'asks for fast, unbroken, plain Japanese speech and the 議事録 reading (%s)',
     (_label, input) => {
       const instructions = buildFacilitatorInstructions(input);
