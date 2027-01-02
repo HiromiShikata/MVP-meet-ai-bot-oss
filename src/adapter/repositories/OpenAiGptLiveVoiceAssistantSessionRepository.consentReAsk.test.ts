@@ -188,3 +188,85 @@ describe('consent re-ask with the live session', () => {
     await stop();
   });
 });
+
+const answerWith = async (
+  transport: FakeTransport,
+  useCase: VoiceConsentSessionRunUseCase,
+  utterance: string,
+): Promise<void> => {
+  transport.emit('local.input_speech.started');
+  transport.emit('session.input_transcript.delta', utterance);
+  useCase.noteCaption({
+    timestamp: 't',
+    speaker: 'Guest Taro',
+    text: utterance,
+  });
+  transport.emit('local.input_speech.stopped');
+  await jest.advanceTimersByTimeAsync(5000);
+};
+
+const isSettled = async (promise: Promise<unknown>): Promise<boolean> => {
+  let settled = false;
+  void promise.then(() => {
+    settled = true;
+  });
+  await jest.advanceTimersByTimeAsync(0);
+  return settled;
+};
+
+describe('consent answers spoken before the question is voiced', () => {
+  jest.setTimeout(60000);
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    [
+      'an approval said right after the greeting',
+      'はい、録画して大丈夫です。お願いします',
+    ],
+    ['a reply to the greeting', 'はい、よろしくお願いします'],
+  ])(
+    'does not take %s as the answer while the question is not yet voiced',
+    async (_label, utterance) => {
+      const { transport, useCase, consent, stop } = await startConsent();
+      await answerWith(transport, useCase, utterance);
+      await jest.advanceTimersByTimeAsync(15000);
+      expect(await isSettled(consent)).toBe(false);
+      expect(transport.timesInstructed(RECORDING_CONSENT_QUESTION)).toBe(1);
+
+      await botSpeaks(transport);
+      await answerWith(transport, useCase, 'はい、お願いします');
+      await botSpeaks(transport);
+      await botSpeaks(transport);
+      await expect(consent).resolves.toBe('granted');
+      await stop();
+    },
+  );
+
+  it('keeps a clear refusal said before the question as the refusal', async () => {
+    const { transport, useCase, stop } = await startConsent();
+    await answerWith(transport, useCase, 'いいえ、録画は結構です');
+    await botSpeaks(transport);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(transport.timesInstructed(RECORDING_CONSENT_QUESTION)).toBe(1);
+    expect(transport.timesInstructed(TRANSCRIPTION_CONSENT_QUESTION)).toBe(1);
+    await stop();
+  });
+
+  it('does not take a transcription approval said before the transcription question is voiced', async () => {
+    const { transport, useCase, consent, stop } = await startConsent();
+    await botSpeaks(transport);
+    await answerWith(transport, useCase, '録画して大丈夫です');
+    expect(transport.timesInstructed(TRANSCRIPTION_CONSENT_QUESTION)).toBe(1);
+    await answerWith(transport, useCase, 'はい、お願いします');
+    await jest.advanceTimersByTimeAsync(15000);
+    expect(await isSettled(consent)).toBe(false);
+
+    await botSpeaks(transport);
+    await answerWith(transport, useCase, 'はい、大丈夫です');
+    await botSpeaks(transport);
+    await botSpeaks(transport);
+    await expect(consent).resolves.toBe('granted');
+    await stop();
+  });
+});

@@ -3,7 +3,11 @@ import { VoiceSpeech } from '../../domain/entities/VoiceSpeech';
 import { VoiceConsentQuestion } from '../../domain/entities/VoiceConsentRecord';
 import { classifyConsentAnswer } from '../../domain/usecases/VoiceConsentAnswerClassifyUseCase';
 import { isAgendaHandOffRequest } from '../../domain/usecases/FacilitationRunUseCase';
-import { isStopRecordingRequest } from '../../domain/usecases/VoiceConsentSessionRunUseCase';
+import {
+  isStopRecordingRequest,
+  RECORDING_CONSENT_QUESTION,
+  TRANSCRIPTION_CONSENT_QUESTION,
+} from '../../domain/usecases/VoiceConsentSessionRunUseCase';
 import {
   VoiceAssistantSessionRepository,
   VoiceConsentReplyEvent,
@@ -145,6 +149,10 @@ type InstructedSpeechReport = {
   completed: boolean;
 };
 
+const isConsentQuestionText = (text: string): boolean =>
+  text.includes(RECORDING_CONSENT_QUESTION) ||
+  text.includes(TRANSCRIPTION_CONSENT_QUESTION);
+
 type VoiceSpeechRequest = {
   text: string;
   delivery: VoiceSpeechDelivery;
@@ -160,6 +168,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private pendingReplies: VoiceConsentReplyEvent[] = [];
   private waitingReply: ((reply: VoiceConsentReplyEvent) => void) | null = null;
   private collecting = false;
+  private consentQuestionAwaitingVoice = false;
+  private participantTurnBeforeConsentVoice = false;
   private consentQuestion: VoiceConsentQuestion = 'recording-and-transcription';
   private transcriptBuffer = '';
   private utteranceListener: ((event: VoiceUtterance) => void) | null = null;
@@ -365,6 +375,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       completed: false,
     };
     this.speechRequest = request;
+    if (isConsentQuestionText(request.text))
+      this.consentQuestionAwaitingVoice = true;
     this.pendingSpeechText = request.text;
     this.instructedSpeechHeard = false;
     this.transcriptBeforeAcceptance = '';
@@ -600,6 +612,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         this.closingInterrupted = true;
       if (this.exclusiveSpeech && this.lastExclusiveSpeechText !== null)
         this.updateExclusiveSpeechMute('participant-speech-started');
+      this.participantTurnBeforeConsentVoice =
+        this.collecting && this.consentQuestionAwaitingVoice;
       if (this.participantSpeechSinceReAsk !== null)
         this.participantSpeechSinceReAsk = true;
       this.queuedSpeech = this.queuedSpeech.filter((queued) => {
@@ -645,6 +659,11 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     }
     if (event.type === 'local.output_speech.started') {
       this.outputSpeechActive = true;
+      if (
+        this.speechRequest !== null &&
+        isConsentQuestionText(this.speechRequest.text)
+      )
+        this.consentQuestionAwaitingVoice = false;
       this.startInstructedSpeechAudibleVoice();
       if (this.speechStarted) {
         this.speechStopped = false;
@@ -1287,6 +1306,20 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private settleTranscriptReply = (): void => {
     this.settleTimer = null;
     if (this.transcriptBuffer === '') return;
+    if (this.collecting && this.participantTurnBeforeConsentVoice) {
+      const spokenBeforeVoice = classifyConsentAnswer(
+        this.transcriptBuffer.trim(),
+        'recording-and-transcription',
+      );
+      this.participantTurnBeforeConsentVoice = false;
+      if (
+        spokenBeforeVoice.recording !== 'refused' &&
+        spokenBeforeVoice.transcription !== 'refused'
+      ) {
+        this.transcriptBuffer = '';
+        return;
+      }
+    }
     const classifiedAnswer = classifyConsentAnswer(
       this.transcriptBuffer.trim(),
       'recording-and-transcription',
