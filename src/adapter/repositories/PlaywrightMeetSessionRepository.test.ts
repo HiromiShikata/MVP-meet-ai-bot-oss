@@ -2912,3 +2912,102 @@ describe('PlaywrightMeetSessionRepository caption enabling timing', () => {
     expect(events).toEqual(['Captions enabled via keyboard shortcut "c".']);
   });
 });
+
+describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('returns growing rows immediately without waiting for the poll', async () => {
+    const state: FakePageState = {
+      url: 'https://meet.google.com/abc-defg-hij',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      captionRows: [{ speaker: 'Guest', text: 'はい' }],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+    await repository.observeCaptions(() => undefined);
+    const reader = repository as unknown as {
+      readUnfinalizedCaptionRows: (
+        changedSinceMs: number,
+      ) => Promise<{ speaker: string | null; text: string }[]>;
+    };
+
+    await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([
+      { speaker: 'Guest', text: 'はい' },
+    ]);
+  });
+
+  it('delivers a line finalized by an on-demand read exactly once', async () => {
+    const lines: { speaker: string | null; text: string }[] = [];
+    const state: FakePageState = {
+      url: 'https://meet.google.com/abc-defg-hij',
+      emailFilled: null,
+      passwordFilled: null,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      captionRows: [{ speaker: 'Guest', text: 'はい' }],
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+    await repository.observeCaptions((line) => lines.push(line));
+    const reader = repository as unknown as {
+      readUnfinalizedCaptionRows: (
+        changedSinceMs: number,
+      ) => Promise<{ speaker: string | null; text: string }[]>;
+    };
+    await jest.advanceTimersByTimeAsync(900);
+    await reader.readUnfinalizedCaptionRows(0);
+    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+    await reader.readUnfinalizedCaptionRows(0);
+    await jest.advanceTimersByTimeAsync(1200);
+
+    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+  });
+
+  it('returns an empty result for a failing on-demand read without stopping extraction', async () => {
+    const lines: { speaker: string | null; text: string }[] = [];
+    const state: FakePageState = {
+      url: 'https://meet.google.com/abc-defg-hij',
+      emailFilled: null,
+      passwordFilled: null,
+      totpFilled: null,
+      clickedLabels: [],
+      passwordSubmitted: false,
+      tryAnotherWaySelected: false,
+      authenticatorSelected: false,
+      captionRows: [{ speaker: 'Guest', text: 'はい' }],
+      captionEvaluationError: new Error('caption read failed'),
+    };
+    const repository = createRepository(new FakePage(state), {
+      generate: () => '654321',
+    });
+    await repository.observeCaptions((line) => lines.push(line));
+    const reader = repository as unknown as {
+      readUnfinalizedCaptionRows: (
+        changedSinceMs: number,
+      ) => Promise<{ speaker: string | null; text: string }[]>;
+    };
+
+    await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
+    await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
+    await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
+    state.captionEvaluationError = undefined;
+    await jest.advanceTimersByTimeAsync(1200);
+    expect(
+      (repository as unknown as { captionExtractionStopped: boolean })
+        .captionExtractionStopped,
+    ).toBe(false);
+    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+  });
+});

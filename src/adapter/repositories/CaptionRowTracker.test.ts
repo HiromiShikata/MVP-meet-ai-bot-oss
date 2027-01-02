@@ -1,4 +1,4 @@
-import { CaptionRowTracker } from './CaptionRowTracker';
+import { CaptionRow, CaptionRowTracker } from './CaptionRowTracker';
 
 describe('CaptionRowTracker', () => {
   it('finalizes trimmed non-empty rows after they remain unchanged', () => {
@@ -234,4 +234,40 @@ describe('CaptionRowTracker', () => {
       ]);
     },
   );
+});
+
+describe('CaptionRowTracker unfinalized rows', () => {
+  it('returns only the growing suffix and filters by its change time', () => {
+    const tracker = new CaptionRowTracker(100);
+    const reader = tracker as unknown as {
+      unfinalizedRows: (changedSinceMs: number) => CaptionRow[];
+    };
+
+    tracker.observe([{ speaker: 'Guest', text: 'はい' }], 1000);
+    expect(reader.unfinalizedRows(1000)).toEqual([
+      { speaker: 'Guest', text: 'はい' },
+    ]);
+    expect(tracker.observe([{ speaker: 'Guest', text: 'はい' }], 1100)).toEqual(
+      [{ speaker: 'Guest', text: 'はい' }],
+    );
+    expect(reader.unfinalizedRows(1000)).toEqual([]);
+    tracker.observe([{ speaker: 'Guest', text: 'はい、録画は結構です' }], 1200);
+    expect(reader.unfinalizedRows(1150)).toEqual([
+      { speaker: 'Guest', text: '、録画は結構です' },
+    ]);
+    expect(reader.unfinalizedRows(1201)).toEqual([]);
+  });
+
+  it('returns the whole text of a row that is not finalized yet', () => {
+    const tracker = new CaptionRowTracker(100);
+    const reader = tracker as unknown as {
+      unfinalizedRows: (changedSinceMs: number) => CaptionRow[];
+    };
+
+    tracker.observe([{ speaker: 'Guest', text: 'はい' }], 1000);
+
+    expect(reader.unfinalizedRows(1000)).toEqual([
+      { speaker: 'Guest', text: 'はい' },
+    ]);
+  });
 });
