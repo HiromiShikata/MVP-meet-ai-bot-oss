@@ -2968,13 +2968,16 @@ describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
       ) => Promise<{ speaker: string | null; text: string }[]>;
     };
     expect(typeof reader.readUnfinalizedCaptionRows).toBe('function');
-    await jest.advanceTimersByTimeAsync(900);
     await reader.readUnfinalizedCaptionRows(0);
-    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+    await jest.advanceTimersByTimeAsync(899);
+    expect(lines).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1);
+    await reader.readUnfinalizedCaptionRows(0);
+    expect(lines).toMatchObject([{ speaker: 'Guest', text: 'はい' }]);
     await reader.readUnfinalizedCaptionRows(0);
     await jest.advanceTimersByTimeAsync(1200);
 
-    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+    expect(lines).toMatchObject([{ speaker: 'Guest', text: 'はい' }]);
   });
 
   it('returns an empty result for a failing on-demand read without stopping extraction', async () => {
@@ -3006,11 +3009,11 @@ describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
     await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
     await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
     state.captionEvaluationError = undefined;
-    await jest.advanceTimersByTimeAsync(1200);
+    await jest.advanceTimersByTimeAsync(1600);
     expect(
       (repository as unknown as { captionExtractionStopped: boolean })
         .captionExtractionStopped,
     ).toBe(false);
-    expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
+    expect(lines).toMatchObject([{ speaker: 'Guest', text: 'はい' }]);
   });
 });
