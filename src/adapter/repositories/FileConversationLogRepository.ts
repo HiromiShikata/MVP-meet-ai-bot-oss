@@ -1,5 +1,9 @@
-import { appendFile, mkdir, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import {
+  ensureOwnerOnlyDirectory,
+  openOwnerOnlyAppendHandle,
+} from './ownerOnlyFileSystem';
 import {
   ConversationLogEntry,
   ConversationLogRepository,
@@ -26,9 +30,21 @@ export class FileConversationLogRepository implements ConversationLogRepository 
     this.transcriptFilePath = join(outputDirectory, 'transcript.txt');
   }
   append = async (entry: ConversationLogEntry): Promise<void> => {
-    await mkdir(dirname(this.filePath), { recursive: true });
-    await appendFile(this.filePath, JSON.stringify(entry) + '\n', 'utf8');
-    await appendFile(this.transcriptFilePath, transcriptLine(entry), 'utf8');
+    ensureOwnerOnlyDirectory(dirname(this.filePath));
+    await this.appendOwnerOnly(this.filePath, JSON.stringify(entry) + '\n');
+    await this.appendOwnerOnly(this.transcriptFilePath, transcriptLine(entry));
+  };
+
+  private appendOwnerOnly = async (
+    path: string,
+    data: string,
+  ): Promise<void> => {
+    const handle = await openOwnerOnlyAppendHandle(path);
+    try {
+      await handle.appendFile(data, 'utf8');
+    } finally {
+      await handle.close();
+    }
   };
   discard = async (): Promise<void> => {
     await rm(this.filePath, { force: true });
