@@ -5,6 +5,7 @@ import {
   COMPLETE_ANSWER_SETTLE_MS,
   MAX_ACTIVE_SPEECH_SETTLE_MS,
   MAX_SESSION_RECONNECTS,
+  SHORT_ANSWER_SETTLE_MS,
   TRANSCRIPT_SETTLE_MS,
 } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
@@ -1813,16 +1814,28 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
   });
 
   it.each([
-    ['unfinished text', ['started', 'stopped'], 'いいえ'],
-    ['no speech events', [], 'はい、録画して大丈夫です'],
+    [
+      'a bare refusal',
+      ['started', 'stopped'],
+      'いいえ',
+      SHORT_ANSWER_SETTLE_MS,
+    ],
+    [
+      'a bare refusal with a full stop',
+      ['started', 'stopped'],
+      'いいえ。',
+      SHORT_ANSWER_SETTLE_MS,
+    ],
+    ['no speech events', [], 'はい、録画して大丈夫です', TRANSCRIPT_SETTLE_MS],
     [
       'a recording refusal that is still going on',
       ['started', 'stopped'],
       'いいえ、録画は結構ですが',
+      TRANSCRIPT_SETTLE_MS,
     ],
   ])(
-    'waits the full settle delay with %s',
-    async (_name, speechEvents, delta) => {
+    'waits the settle delay with %s',
+    async (_name, speechEvents, delta, settleMs) => {
       jest.useFakeTimers();
       try {
         const transport = new FakeTransport();
@@ -1839,7 +1852,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
         for (const speechEvent of speechEvents)
           transport.handler?.({ type: `local.input_speech.${speechEvent}` });
 
-        await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS - 1);
+        await jest.advanceTimersByTimeAsync(settleMs - 1);
         expect(reply).toBeUndefined();
         await jest.advanceTimersByTimeAsync(1);
         expect(reply).toBeDefined();
@@ -1848,6 +1861,40 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
       }
     },
   );
+
+  it('waits the full settle delay again when speech resumes after a bare refusal', async () => {
+    jest.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const repository = buildRepository(transport);
+      await repository.open({ instructions: 'listen' });
+      let reply: unknown;
+      void repository
+        .waitForConsentReply(30000)
+        .then((value) => (reply = value));
+      transport.handler?.({
+        type: 'session.input_transcript.delta',
+        delta: 'いいえ',
+      });
+      transport.handler?.({ type: 'local.input_speech.started' });
+      transport.handler?.({ type: 'local.input_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(SHORT_ANSWER_SETTLE_MS / 2);
+      transport.handler?.({ type: 'local.input_speech.started' });
+      transport.handler?.({
+        type: 'session.input_transcript.delta',
+        delta: '、録画は結構ですが',
+      });
+      await jest.advanceTimersByTimeAsync(SHORT_ANSWER_SETTLE_MS);
+      expect(reply).toBeUndefined();
+      transport.handler?.({ type: 'local.input_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(TRANSCRIPT_SETTLE_MS - 1);
+      expect(reply).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(reply).toMatchObject({ utterance: 'いいえ、録画は結構ですが' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('does not split an utterance on a transcript gap while the speaker is still audible', async () => {
     jest.useFakeTimers();
