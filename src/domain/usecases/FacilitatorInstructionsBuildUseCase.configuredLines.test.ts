@@ -58,7 +58,9 @@ describe('buildFacilitatorInstructions configured lines', () => {
       expect(instructions).toContain(
         'ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。',
       );
-      expect(instructions).toContain('「議事録」は「ぎじろく」と読んでください。');
+      expect(instructions).toContain(
+        '「議事録」は「ぎじろく」と読んでください。',
+      );
     },
   );
 

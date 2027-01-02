@@ -1,4 +1,4 @@
-import { FacilitatorVoice } from './FacilitatorVoice';
+import { FacilitatorVoiceSetting } from './FacilitatorVoice';
 
 export type FacilitatorAgendaItem = {
   title: string;
@@ -34,6 +34,7 @@ export type FacilitatorConfig = {
   internalSpeakerNames: string[];
   externalSpeakerNames: string[];
   botImagePath?: string;
-  voice?: FacilitatorVoice;
+  voice?: FacilitatorVoiceSetting;
+  voiceDescription?: string;
   spokenLines?: Partial<Record<FacilitatorLineSceneKey, string>>;
 };

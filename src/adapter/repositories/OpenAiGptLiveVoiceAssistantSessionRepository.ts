@@ -8,7 +8,12 @@ import {
   VoiceSpeechDelivery,
 } from '../../domain/usecases/adapter-interfaces/VoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
-import { FacilitatorVoice } from '../../domain/entities/FacilitatorVoice';
+import {
+  FACILITATOR_DEFAULT_VOICE,
+  FacilitatorCustomVoiceId,
+  FacilitatorVoiceSetting,
+  isFacilitatorCustomVoiceId,
+} from '../../domain/entities/FacilitatorVoice';
 
 export const OPENAI_LIVE_SESSIONS_URL =
   'https://api.openai.com/v1/live/sessions';
@@ -28,19 +33,26 @@ const isBackchannel = (text: string): boolean =>
 const isBackchannelPrefix = (text: string): boolean =>
   /^(?:(?:はい|ええ|うん)[\s、。,.!?！？]*)*(?:は|え|う)$/u.test(text);
 
+const toOpenAiVoice = (
+  voice: FacilitatorVoiceSetting,
+): string | { id: FacilitatorCustomVoiceId } =>
+  isFacilitatorCustomVoiceId(voice) ? { id: voice } : voice;
+
 export const buildLiveSessionRequestBody = (input: {
   sdpOffer: string;
   instructions: string;
-  voice?: FacilitatorVoice;
+  voice?: FacilitatorVoiceSetting;
 }): string =>
   JSON.stringify({
     session: {
       model: GPT_LIVE_MODEL,
       instructions: input.instructions,
       delegation: { type: 'client' },
-      ...(input.voice === undefined
-        ? {}
-        : { audio: { output: { voice: input.voice } } }),
+      audio: {
+        output: {
+          voice: toOpenAiVoice(input.voice ?? FACILITATOR_DEFAULT_VOICE),
+        },
+      },
     },
     transport: { type: 'webrtc', sdp: input.sdpOffer },
   });
@@ -78,7 +90,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private sessionEnded = false;
   private closingRequested = false;
   private sessionInstructions = '';
-  private sessionVoice: FacilitatorVoice | undefined;
+  private sessionVoice: FacilitatorVoiceSetting | undefined;
   private reconnectCount = 0;
   private pendingSpeechText: string | null = null;
   private pendingSpeechVersion = 0;
@@ -116,7 +128,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   open = (input: {
     instructions: string;
-    voice?: FacilitatorVoice;
+    voice?: FacilitatorVoiceSetting;
   }): Promise<void> => {
     const opening = this.startSession(input);
     void opening.catch((error) =>
@@ -129,7 +141,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   private startSession = async (input: {
     instructions: string;
-    voice?: FacilitatorVoice;
+    voice?: FacilitatorVoiceSetting;
   }): Promise<void> => {
     this.sessionInstructions = input.instructions;
     this.sessionVoice = input.voice;
