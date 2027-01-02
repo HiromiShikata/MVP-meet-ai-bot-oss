@@ -161,7 +161,9 @@ const answer = async (
   options: { deltaAfterStopMs?: number; textAfterStopMs?: number } = {},
 ): Promise<number> => {
   transport.emit('local.input_speech.started');
-  transport.emit('session.input_transcript.delta', utterance);
+  if (options.textAfterStopMs === undefined) {
+    transport.emit('session.input_transcript.delta', utterance);
+  }
   if (options.deltaAfterStopMs !== undefined) {
     transport.emit('local.input_speech.stopped');
     await jest.advanceTimersByTimeAsync(options.deltaAfterStopMs);
@@ -173,6 +175,8 @@ const answer = async (
   if (options.textAfterStopMs !== undefined) {
     await jest.advanceTimersByTimeAsync(options.textAfterStopMs);
     transport.emit('session.input_transcript.delta', utterance);
+    rows[0] = { speaker: 'External Participant', text: utterance };
+    return Date.now();
   }
   rows[0] = { speaker: 'External Participant', text: utterance };
   return Date.now();
@@ -215,7 +219,7 @@ describe('voice consent reply timing', () => {
     },
     {
       name: 'long recording consent receives the recording acknowledgement',
-      answers: ['はい、大丈夫です'],
+      answers: ['はい、お願いします'],
       expected: 'ありがとうございます。では開始させていただきます。',
     },
     {
@@ -283,6 +287,9 @@ describe('voice consent reply timing', () => {
   ])('$name is timed from the later transcript signal', async ({ options }) => {
     const setup = startConsent();
     await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    await answer(setup.transport, 'いいえ、録画は結構です', setup.rows);
+    await jest.advanceTimersByTimeAsync(800);
     await finishBotVoice(setup.transport);
     const eventIndex = setup.transport.events.length;
     const stoppedAtMs = await answer(
@@ -365,8 +372,11 @@ describe('voice consent reply timing', () => {
     setup.transport.emit('local.input_speech.stopped');
     await jest.advanceTimersByTimeAsync(500);
     setup.transport.emit('local.input_speech.started');
-    setup.transport.emit('session.input_transcript.delta', '大丈夫です');
-    setup.rows[0] = { speaker: 'External Participant', text: 'はい大丈夫です' };
+    setup.transport.emit('session.input_transcript.delta', 'お願いします');
+    setup.rows[0] = {
+      speaker: 'External Participant',
+      text: 'はいお願いします',
+    };
     await jest.advanceTimersByTimeAsync(1500);
     expect(setup.recorderStarts).toHaveLength(0);
     const secondStoppedAtMs = Date.now();
@@ -387,7 +397,7 @@ describe('voice consent reply timing', () => {
     const eventIndex = setup.transport.events.length;
     const stoppedAtMs = await answer(
       setup.transport,
-      'はい、大丈夫です',
+      'はい、お願いします',
       setup.rows,
     );
     await jest.advanceTimersByTimeAsync(800);
@@ -424,11 +434,80 @@ describe('voice consent reply timing', () => {
       expect.arrayContaining(replyEvents),
     );
     expect(
-      setup.events
-        .slice(0, eventIndex)
-        .some((event) => String(event).includes('はい')),
+      replyEvents.some((event) => JSON.stringify(event).includes('はい')),
     ).toBe(false);
     expect(answerStartedAtMs).toBeLessThanOrEqual(stoppedAtMs);
+    await setup.stop();
+  });
+
+  it('does not grant when a resumed answer refuses', async () => {
+    const setup = startConsent();
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    setup.rows.push({ speaker: 'External Participant', text: 'はい' });
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit('session.input_transcript.delta', 'はい');
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(500);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit(
+      'session.input_transcript.delta',
+      'あ、やっぱり録画はやめてください',
+    );
+    setup.rows[0] = {
+      speaker: 'External Participant',
+      text: 'はいあ、やっぱり録画はやめてください',
+    };
+    await jest.advanceTimersByTimeAsync(1000);
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(800);
+    expect(setup.recorderStarts).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(setup.recorderStarts).toHaveLength(0);
+    await setup.stop();
+  });
+
+  it('grants the first answer when resumed speech has no words', async () => {
+    const setup = startConsent();
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    setup.rows.push({ speaker: 'External Participant', text: 'はい' });
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit('session.input_transcript.delta', 'はい');
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(500);
+    setup.transport.emit('local.input_speech.started');
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(setup.recorderStarts).toHaveLength(0);
+    const secondStoppedAtMs = Date.now();
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(setup.recorderStarts).toHaveLength(1);
+    expect(setup.recorderStarts[0] - secondStoppedAtMs).toBeLessThanOrEqual(
+      1500,
+    );
+    await setup.stop();
+  });
+
+  it('sends the reply when persistence and recorder start never finish in time', async () => {
+    const setup = startConsent({
+      appendDelayMs: 20000,
+      recorderStartDelayMs: 20000,
+    });
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    const eventIndex = setup.transport.events.length;
+    const stoppedAtMs = await answer(setup.transport, 'はい', setup.rows);
+    await jest.advanceTimersByTimeAsync(800);
+    const instruction = replyInstruction(
+      setup.transport,
+      'ありがとうございます。では開始させていただきます。',
+      eventIndex,
+    );
+    expect(instruction).toBeDefined();
+    expect(Number(instruction?.sentAtMs) - stoppedAtMs).toBeLessThanOrEqual(
+      800,
+    );
     await setup.stop();
   });
 });

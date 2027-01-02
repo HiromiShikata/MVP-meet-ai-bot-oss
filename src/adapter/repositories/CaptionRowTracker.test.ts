@@ -242,6 +242,7 @@ describe('CaptionRowTracker unfinalized rows', () => {
     const reader = tracker as unknown as {
       unfinalizedRows: (changedSinceMs: number) => CaptionRow[];
     };
+    expect(typeof reader.unfinalizedRows).toBe('function');
 
     tracker.observe([{ speaker: 'Guest', text: 'はい' }], 1000);
     expect(reader.unfinalizedRows(1000)).toEqual([
@@ -263,6 +264,7 @@ describe('CaptionRowTracker unfinalized rows', () => {
     const reader = tracker as unknown as {
       unfinalizedRows: (changedSinceMs: number) => CaptionRow[];
     };
+    expect(typeof reader.unfinalizedRows).toBe('function');
 
     tracker.observe([{ speaker: 'Guest', text: 'はい' }], 1000);
 

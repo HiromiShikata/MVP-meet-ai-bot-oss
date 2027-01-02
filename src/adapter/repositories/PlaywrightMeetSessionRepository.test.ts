@@ -2938,6 +2938,7 @@ describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
         changedSinceMs: number,
       ) => Promise<{ speaker: string | null; text: string }[]>;
     };
+    expect(typeof reader.readUnfinalizedCaptionRows).toBe('function');
 
     await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([
       { speaker: 'Guest', text: 'はい' },
@@ -2966,6 +2967,7 @@ describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
         changedSinceMs: number,
       ) => Promise<{ speaker: string | null; text: string }[]>;
     };
+    expect(typeof reader.readUnfinalizedCaptionRows).toBe('function');
     await jest.advanceTimersByTimeAsync(900);
     await reader.readUnfinalizedCaptionRows(0);
     expect(lines).toEqual([{ speaker: 'Guest', text: 'はい' }]);
@@ -2998,6 +3000,7 @@ describe('PlaywrightMeetSessionRepository unfinalized caption reads', () => {
         changedSinceMs: number,
       ) => Promise<{ speaker: string | null; text: string }[]>;
     };
+    expect(typeof reader.readUnfinalizedCaptionRows).toBe('function');
 
     await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
     await expect(reader.readUnfinalizedCaptionRows(0)).resolves.toEqual([]);
