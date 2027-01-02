@@ -50,3 +50,5 @@ export const FACILITATOR_VOICES = [
 ] as const;
 
 export type FacilitatorVoice = (typeof FACILITATOR_VOICES)[number];
+
+export const FACILITATOR_DEFAULT_VOICE: FacilitatorVoice = 'harema';

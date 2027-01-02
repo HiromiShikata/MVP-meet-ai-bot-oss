@@ -3,6 +3,7 @@ import {
   buildLiveSessionRequestBody,
 } from './OpenAiGptLiveVoiceAssistantSessionRepository';
 import type { GptLiveAudioTransport } from './GptLiveAudioTransport';
+import type { FacilitatorVoice } from '../../domain/entities/FacilitatorVoice';
 
 class TransportFake implements GptLiveAudioTransport {
   handler: ((event: Record<string, unknown>) => void) | null = null;
@@ -41,25 +42,24 @@ const response = (): Response =>
   }) as Response;
 
 describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => {
-  it('adds output voice only when voice is supplied', () => {
-    expect(
-      JSON.parse(
-        buildLiveSessionRequestBody({
-          sdpOffer: 'offer',
-          instructions: 'instructions',
-          voice: 'cedar',
-        }),
-      ),
-    ).toMatchObject({ session: { audio: { output: { voice: 'cedar' } } } });
-    expect(
-      JSON.parse(
-        buildLiveSessionRequestBody({
-          sdpOffer: 'offer',
-          instructions: 'instructions',
-        }),
-      ).session.audio,
-    ).toBeUndefined();
-  });
+  const voiceCases: [string, FacilitatorVoice | undefined, string][] = [
+    ['no voice is configured', undefined, 'harema'],
+    ['a built-in voice name is configured', 'cedar', 'cedar'],
+  ];
+  it.each(voiceCases)(
+    'sends the output voice when %s',
+    (...[, voice, expected]) => {
+      expect(
+        JSON.parse(
+          buildLiveSessionRequestBody({
+            sdpOffer: 'offer',
+            instructions: 'instructions',
+            voice,
+          }),
+        ),
+      ).toMatchObject({ session: { audio: { output: { voice: expected } } } });
+    },
+  );
 
   it('uses the configured voice on the initial session and every reconnect', async () => {
     jest.useFakeTimers();

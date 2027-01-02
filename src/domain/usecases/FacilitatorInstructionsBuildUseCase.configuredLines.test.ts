@@ -40,4 +40,42 @@ describe('buildFacilitatorInstructions configured lines', () => {
       buildFacilitatorInstructions({ ...config, spokenLines: {} }),
     ).toContain('はい、ロボットです');
   });
+
+  it.each([
+    ['with configuration', config],
+    ['without configuration', null],
+  ])(
+    'opens the speaking rules with the unbroken-delivery instruction (%s)',
+    (_label, input) => {
+      expect(buildFacilitatorInstructions(input)).toContain(
+        '句読点で止まらず、息継ぎもせず、一気に話してください。標準語で、会社員が社内の会議で用件を急いで同僚に伝えるときの早口で話してください。',
+      );
+    },
+  );
+
+  it.each([
+    ['with configuration', config],
+    ['without configuration', null],
+  ])(
+    'asks for fast, unbroken, plain Japanese speech and the 議事録 reading (%s)',
+    (_label, input) => {
+      const instructions = buildFacilitatorInstructions(input);
+
+      expect(instructions).toContain(
+        '標準語で、会社員が社内の会議で用件を急いで同僚に伝えるときの早口で話してください。',
+      );
+      expect(instructions).toContain(
+        '一秒に九拍から十拍の速さを最後まで保ち、文と文の間も空けずに続けます。',
+      );
+      expect(instructions).toContain(
+        '抑揚は控えめにしますが、棒読みにはしません。',
+      );
+      expect(instructions).toContain(
+        'ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。',
+      );
+      expect(instructions).toContain(
+        '「議事録」は「ぎじろく」と読んでください。',
+      );
+    },
+  );
 });

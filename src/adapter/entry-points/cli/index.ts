@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, readFileSync, rmSync } from 'fs';
+import { ensureOwnerOnlyDirectory } from '../../repositories/ownerOnlyFileSystem';
+import { resolveScreenshotDirectory } from './resolveScreenshotDirectory';
 import { dirname, resolve } from 'path';
 import { MeetAccount } from '../../../domain/entities/MeetAccount';
 import { RecordingConfig } from '../../../domain/entities/RecordingConfig';
@@ -251,14 +253,17 @@ const main = async (): Promise<void> => {
       'meet-stream.txt',
   );
   const transcriptPath = resolve(outDir, 'transcript.txt');
-  const screenshotDir =
+  const screenshotDir = resolveScreenshotDirectory(
     flagString('screenshot-dir') ??
-    environmentVariableReader.read('MEET_SCREENSHOT_DIR') ??
-    resolve(outDir, 'screenshots');
-  mkdirSync(screenshotDir, { recursive: true });
-  mkdirSync(dirname(jsonlPath), { recursive: true });
-  mkdirSync(dirname(textPath), { recursive: true });
-  mkdirSync(dirname(transcriptPath), { recursive: true });
+      environmentVariableReader.read('MEET_SCREENSHOT_DIR'),
+  );
+  ensureOwnerOnlyDirectory(outDir);
+  ensureOwnerOnlyDirectory(dirname(jsonlPath));
+  ensureOwnerOnlyDirectory(dirname(textPath));
+  ensureOwnerOnlyDirectory(dirname(transcriptPath));
+  if (screenshotDir !== null) {
+    ensureOwnerOnlyDirectory(screenshotDir);
+  }
 
   let recording: RecordingConfig | null;
   try {

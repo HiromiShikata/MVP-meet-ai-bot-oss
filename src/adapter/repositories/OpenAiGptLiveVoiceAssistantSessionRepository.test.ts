@@ -1288,6 +1288,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository', () => {
         model: 'gpt-live-1.2',
         instructions: 'listen',
         delegation: { type: 'client' },
+        audio: { output: { voice: 'harema' } },
       },
       transport: { type: 'webrtc', sdp: 'offer-sdp' },
     });
@@ -2426,6 +2427,7 @@ describe('session request contract', () => {
       model: 'gpt-live-1.2',
       instructions: 'wait',
       delegation: { type: 'client' },
+      audio: { output: { voice: 'harema' } },
     });
     expect(body.session).not.toHaveProperty('speech_eagerness');
   });

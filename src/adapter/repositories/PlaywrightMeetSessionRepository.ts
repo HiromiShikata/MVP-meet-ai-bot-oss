@@ -1,3 +1,4 @@
+import { chmodSync } from 'fs';
 import { join } from 'path';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { GoogleCredential } from '../../domain/entities/GoogleCredential';
@@ -11,6 +12,10 @@ import {
 import { TotpGenerator } from '../../domain/usecases/adapter-interfaces/TotpGenerator';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
 import { CaptionRow, CaptionRowTracker } from './CaptionRowTracker';
+import {
+  ensureOwnerOnlyDirectory,
+  OWNER_ONLY_FILE_MODE,
+} from './ownerOnlyFileSystem';
 import { extractCaptionRows } from './extractCaptionRows';
 import { releaseStaleChromeProfileLocks } from './ChromeProfileLockInspector';
 import {
@@ -63,7 +68,7 @@ const IN_CALL_SELECTOR =
 
 export type PlaywrightMeetSessionOptions = {
   headful: boolean;
-  screenshotDir: string;
+  screenshotDir: string | null;
   launchEnvironment?: Record<string, string>;
   voiceAudioDevices?: VoiceAudioDevices;
   facilitatorName?: string;
@@ -1400,14 +1405,22 @@ export class PlaywrightMeetSessionRepository
   };
 
   private screenshot = async (name: string): Promise<void> => {
-    if (!this.page) {
+    const directory = this.options.screenshotDir;
+    if (!this.page || directory === null) {
       return;
     }
+    try {
+      ensureOwnerOnlyDirectory(directory);
+    } catch {
+      return;
+    }
+    const path = join(directory, `${name}.png`);
     await this.page
       .screenshot({
-        path: join(this.options.screenshotDir, `${name}.png`),
+        path,
         fullPage: false,
       })
+      .then(() => chmodSync(path, OWNER_ONLY_FILE_MODE))
       .catch(() => undefined);
   };
 

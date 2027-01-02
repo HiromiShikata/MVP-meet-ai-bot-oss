@@ -131,12 +131,35 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
 
   it.each([
     ['unsupported voice', 'ExampleVoice'],
+    ['custom voice id', 'voice_abc123'],
     ['non-string voice', 42],
   ])('rejects %s with the value named', (...[, voice]) => {
     expect(() => parse({ ...baseConfig, voice })).toThrow(
       `Facilitator config field "voice" has an unsupported voice name: ${voice}`,
     );
   });
+
+  it.each([
+    ['without a configured voice', {}],
+    ['with a built-in voice', { voice: 'cedar' }],
+  ])('never returns a voice description %s', (_label, voice) => {
+    const config = parse({
+      ...baseConfig,
+      ...voice,
+      voiceDescription: 'A calm voice.',
+    });
+
+    expect(config).not.toHaveProperty('voiceDescription');
+  });
+
+  it.each([['a voice id prefix with no id after it', 'voice_']])(
+    'rejects %s with the reason named',
+    (...[, voice]) => {
+      expect(() => parse({ ...baseConfig, voice })).toThrow(
+        `Facilitator config field "voice" has an unsupported voice name: ${voice}`,
+      );
+    },
+  );
 
   it.each([
     ['non-array lines', 'not-an-array'],
