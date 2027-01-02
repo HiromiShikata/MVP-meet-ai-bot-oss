@@ -1,12 +1,10 @@
-import {
-  closeSync,
-  createWriteStream,
-  openSync,
-  rmSync,
-  WriteStream,
-} from 'fs';
+import { createWriteStream, rmSync, WriteStream } from 'fs';
 import { TranscriptLine } from '../../domain/entities/TranscriptLine';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
+import {
+  OWNER_ONLY_FILE_MODE,
+  prepareOwnerOnlyFileSync,
+} from './ownerOnlyFileSystem';
 
 export class FileTranscriptRepository implements TranscriptRepository {
   private readonly jsonlStream: WriteStream;
@@ -25,16 +23,19 @@ export class FileTranscriptRepository implements TranscriptRepository {
       printUtterances: true,
     },
   ) {
-    this.jsonlStream = createWriteStream(jsonlPath, { flags: 'a' });
-    this.textStream = createWriteStream(textPath, { flags: 'a' });
-    if (options.writeCaptionsToTranscript === false) {
-      this.transcriptStream = null;
-      return;
-    }
-    closeSync(openSync(transcriptFilePath, 'a'));
-    this.transcriptStream = createWriteStream(transcriptFilePath, {
-      flags: 'a',
-    });
+    const ownerOnlyStream = (path: string): WriteStream => {
+      prepareOwnerOnlyFileSync(path);
+      return createWriteStream(path, {
+        flags: 'a',
+        mode: OWNER_ONLY_FILE_MODE,
+      });
+    };
+    this.jsonlStream = ownerOnlyStream(jsonlPath);
+    this.textStream = ownerOnlyStream(textPath);
+    this.transcriptStream =
+      options.writeCaptionsToTranscript === false
+        ? null
+        : ownerOnlyStream(transcriptFilePath);
   }
 
   writeLine = (line: TranscriptLine): void => {
