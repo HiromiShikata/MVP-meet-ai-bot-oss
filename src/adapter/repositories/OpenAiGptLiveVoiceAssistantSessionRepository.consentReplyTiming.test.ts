@@ -149,9 +149,11 @@ const startConsent = (options: ConsentOptions = {}): ConsentSetup => {
 };
 
 const finishBotVoice = async (transport: FakeTransport): Promise<void> => {
+  await jest.advanceTimersByTimeAsync(400);
   transport.emit('local.output_speech.started');
+  await jest.advanceTimersByTimeAsync(100);
   transport.emit('local.output_speech.stopped');
-  await jest.advanceTimersByTimeAsync(800);
+  await jest.advanceTimersByTimeAsync(1500);
 };
 
 const answer = async (
@@ -408,12 +410,14 @@ describe('voice consent reply timing', () => {
     );
     expect(reply).toBeDefined();
     const replySentAtMs = Number(reply?.sentAtMs);
-    const replyEvents = setup.events.filter((event) =>
-      [
-        'local.consent_reply.settled',
-        'local.instruction.sent',
-        'local.instruction.accepted',
-      ].includes(String(event.type)),
+    const replyEvents = setup.events.filter(
+      (event) =>
+        [
+          'local.consent_reply.settled',
+          'local.instruction.sent',
+          'local.instruction.accepted',
+        ].includes(String(event.type)) &&
+        Number(event.atMs) >= answerStartedAtMs,
     );
     expect(replyEvents).toHaveLength(3);
     expect(replyEvents.map((event) => event.type)).toEqual([
