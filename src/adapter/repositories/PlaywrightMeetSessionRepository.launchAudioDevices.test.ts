@@ -53,7 +53,8 @@ describe('PlaywrightMeetSessionRepository launch audio devices', () => {
       voiceAudioDevices: undefined,
       fakeAudioWav: '/tmp/fake-audio.wav',
       expectedFakeDevice: true,
-      expectedFakeAudioCapture: '--use-file-for-fake-audio-capture=/tmp/fake-audio.wav%noloop',
+      expectedFakeAudioCapture:
+        '--use-file-for-fake-audio-capture=/tmp/fake-audio.wav%noloop',
     },
   ])(
     'passes the expected media launch flags for $name',
@@ -87,7 +88,11 @@ describe('PlaywrightMeetSessionRepository launch audio devices', () => {
         expectedFakeDevice,
       );
       if (expectedFakeAudioCapture === null)
-        expect(args.some((arg) => arg.startsWith('--use-file-for-fake-audio-capture='))).toBe(false);
+        expect(
+          args.some((arg) =>
+            arg.startsWith('--use-file-for-fake-audio-capture='),
+          ),
+        ).toBe(false);
       else expect(args).toContain(expectedFakeAudioCapture);
     },
   );
@@ -189,6 +194,256 @@ describe('PlaywrightMeetSessionRepository launch audio devices', () => {
         originalAudioDestinationNode;
       (globalThis as Record<string, unknown>).HTMLMediaElement =
         originalHtmlMediaElement;
+    }
+  });
+
+  it('adds one blank video track while capturing audio without a bot image', async () => {
+    let initScript: ((devices: unknown) => void) | null = null;
+    const page = {
+      exposeFunction: async (): Promise<void> => undefined,
+      addInitScript: async (
+        script: (devices: unknown) => void,
+      ): Promise<void> => {
+        initScript = script;
+      },
+    };
+    const voiceAudioDevices = {
+      speakerSinkName: 'speaker',
+      meetingAudioSourceName: 'meeting-source',
+      micSinkName: 'mic-sink',
+      micCaptureSourceName: 'mic-capture',
+    };
+    const repository = createRepository(page as unknown as Page, {
+      voiceAudioDevices,
+    });
+    await (
+      repository as unknown as {
+        installAudioRouting: (targetPage: unknown) => Promise<void>;
+      }
+    ).installAudioRouting(page);
+    expect(initScript).not.toBeNull();
+
+    const audioTrack = { kind: 'audio' };
+    const videoTrack = { kind: 'video' };
+    const capturedStream = {
+      tracks: [audioTrack] as unknown[],
+      getAudioTracks: () => [audioTrack],
+      getVideoTracks: () => [],
+      getTracks: () => [audioTrack],
+      addTrack: function (track: unknown) {
+        this.tracks.push(track);
+      },
+    };
+    const canvasStream = {
+      getVideoTracks: () => [videoTrack],
+    };
+    const requestedConstraints: unknown[] = [];
+    let canvasCreationCount = 0;
+    const originalWindow = (globalThis as Record<string, unknown>).window;
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    const originalNavigator = (globalThis as Record<string, unknown>).navigator;
+    const originalMediaStream = (globalThis as Record<string, unknown>)
+      .MediaStream;
+    try {
+      const windowObject: Record<string, unknown> = {
+        __meetOutgoingAudioTracks: [],
+        __meetOutgoingAudioTapFailures: [],
+        reportMeetAudioTapFailure: () => undefined,
+      };
+      windowObject.top = windowObject;
+      (globalThis as Record<string, unknown>).window = windowObject;
+      (globalThis as Record<string, unknown>).document = {
+        addEventListener: () => undefined,
+        createElement: (tagName: string) => {
+          expect(tagName).toBe('canvas');
+          canvasCreationCount += 1;
+          return { captureStream: () => canvasStream };
+        },
+      };
+      (globalThis as Record<string, unknown>).navigator = {
+        mediaDevices: {
+          enumerateDevices: async () => [
+            {
+              kind: 'audioinput',
+              label: voiceAudioDevices.micCaptureSourceName,
+              deviceId: 'microphone-device-id',
+            },
+          ],
+          getUserMedia: async (constraints: unknown) => {
+            requestedConstraints.push(constraints);
+            if (
+              typeof constraints === 'object' &&
+              constraints !== null &&
+              'video' in constraints
+            ) {
+              throw new Error('video must not reach audio capture');
+            }
+            return capturedStream;
+          },
+        },
+      };
+      (globalThis as Record<string, unknown>).MediaStream = class {
+        private readonly tracks: unknown[];
+
+        constructor(tracks: unknown[]) {
+          this.tracks = [...tracks];
+        }
+
+        getAudioTracks(): unknown[] {
+          return this.tracks.filter((track) => track === audioTrack);
+        }
+
+        getVideoTracks(): unknown[] {
+          return this.tracks.filter((track) => track === videoTrack);
+        }
+
+        getTracks(): unknown[] {
+          return [...this.tracks];
+        }
+      };
+      (globalThis as Record<string, unknown>).AudioNode = class {
+        connect(): this {
+          return this;
+        }
+      };
+      (globalThis as Record<string, unknown>).AudioDestinationNode = class {};
+      (globalThis as Record<string, unknown>).HTMLMediaElement = class {
+        async play(): Promise<void> {}
+        async setSinkId(): Promise<void> {}
+      };
+
+      initScript!(voiceAudioDevices);
+      const result = await (
+        globalThis.navigator as unknown as {
+          mediaDevices: {
+            getUserMedia: (constraints: unknown) => Promise<{
+              getAudioTracks: () => unknown[];
+              getVideoTracks: () => unknown[];
+            }>;
+          };
+        }
+      ).mediaDevices.getUserMedia({ audio: true, video: true });
+
+      expect(requestedConstraints).toHaveLength(1);
+      expect(requestedConstraints[0]).toHaveProperty('audio');
+      expect(requestedConstraints[0]).not.toHaveProperty('video');
+      expect(result.getAudioTracks()).toHaveLength(1);
+      expect(result.getVideoTracks()).toHaveLength(1);
+      expect(canvasCreationCount).toBe(1);
+    } finally {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+      (globalThis as Record<string, unknown>).document = originalDocument;
+      (globalThis as Record<string, unknown>).navigator = originalNavigator;
+      (globalThis as Record<string, unknown>).MediaStream = originalMediaStream;
+      delete (globalThis as Record<string, unknown>).AudioNode;
+      delete (globalThis as Record<string, unknown>).AudioDestinationNode;
+      delete (globalThis as Record<string, unknown>).HTMLMediaElement;
+    }
+  });
+
+  it('captures audio without creating a canvas when video is not requested', async () => {
+    let initScript: ((devices: unknown) => void) | null = null;
+    const page = {
+      exposeFunction: async (): Promise<void> => undefined,
+      addInitScript: async (
+        script: (devices: unknown) => void,
+      ): Promise<void> => {
+        initScript = script;
+      },
+    };
+    const voiceAudioDevices = {
+      speakerSinkName: 'speaker',
+      meetingAudioSourceName: 'meeting-source',
+      micSinkName: 'mic-sink',
+      micCaptureSourceName: 'mic-capture',
+    };
+    const repository = createRepository(page as unknown as Page, {
+      voiceAudioDevices,
+    });
+    await (
+      repository as unknown as {
+        installAudioRouting: (targetPage: unknown) => Promise<void>;
+      }
+    ).installAudioRouting(page);
+    expect(initScript).not.toBeNull();
+
+    const audioTrack = { kind: 'audio' };
+    const capturedStream = {
+      getAudioTracks: () => [audioTrack],
+      getVideoTracks: () => [],
+      getTracks: () => [audioTrack],
+    };
+    const requestedConstraints: unknown[] = [];
+    let canvasCreationCount = 0;
+    const originalWindow = (globalThis as Record<string, unknown>).window;
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    const originalNavigator = (globalThis as Record<string, unknown>).navigator;
+    try {
+      const windowObject: Record<string, unknown> = {
+        __meetOutgoingAudioTracks: [],
+        __meetOutgoingAudioTapFailures: [],
+        reportMeetAudioTapFailure: () => undefined,
+      };
+      windowObject.top = windowObject;
+      (globalThis as Record<string, unknown>).window = windowObject;
+      (globalThis as Record<string, unknown>).document = {
+        addEventListener: () => undefined,
+        createElement: () => {
+          canvasCreationCount += 1;
+          throw new Error('canvas must not be created');
+        },
+      };
+      (globalThis as Record<string, unknown>).navigator = {
+        mediaDevices: {
+          enumerateDevices: async () => [
+            {
+              kind: 'audioinput',
+              label: voiceAudioDevices.micCaptureSourceName,
+              deviceId: 'microphone-device-id',
+            },
+          ],
+          getUserMedia: async (constraints: unknown) => {
+            requestedConstraints.push(constraints);
+            return capturedStream;
+          },
+        },
+      };
+      (globalThis as Record<string, unknown>).AudioNode = class {
+        connect(): this {
+          return this;
+        }
+      };
+      (globalThis as Record<string, unknown>).AudioDestinationNode = class {};
+      (globalThis as Record<string, unknown>).HTMLMediaElement = class {
+        async play(): Promise<void> {}
+        async setSinkId(): Promise<void> {}
+      };
+
+      initScript!(voiceAudioDevices);
+      const result = await (
+        globalThis.navigator as unknown as {
+          mediaDevices: {
+            getUserMedia: (constraints: unknown) => Promise<{
+              getAudioTracks: () => unknown[];
+              getVideoTracks: () => unknown[];
+            }>;
+          };
+        }
+      ).mediaDevices.getUserMedia({ audio: true });
+
+      expect(result).toBe(capturedStream);
+      expect(requestedConstraints).toHaveLength(1);
+      expect(requestedConstraints[0]).toHaveProperty('audio');
+      expect(requestedConstraints[0]).not.toHaveProperty('video');
+      expect(result.getVideoTracks()).toHaveLength(0);
+      expect(canvasCreationCount).toBe(0);
+    } finally {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+      (globalThis as Record<string, unknown>).document = originalDocument;
+      (globalThis as Record<string, unknown>).navigator = originalNavigator;
+      delete (globalThis as Record<string, unknown>).AudioNode;
+      delete (globalThis as Record<string, unknown>).AudioDestinationNode;
+      delete (globalThis as Record<string, unknown>).HTMLMediaElement;
     }
   });
 });
