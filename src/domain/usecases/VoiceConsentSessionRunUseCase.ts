@@ -337,8 +337,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   };
 
   private discardStoppedConversation = async (): Promise<void> => {
-    // The stop callback runs first and synchronously, so the transcript stops
-    // accepting lines in the same turn as the stop request.
     try {
       await this.options.onStopRequested?.();
     } catch (error) {
@@ -656,7 +654,6 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           );
       }
     } finally {
-      // The cost limit ends the voice session; the recording must end with it.
       if (
         !this.costLimitStopRequested &&
         this.closing === null &&

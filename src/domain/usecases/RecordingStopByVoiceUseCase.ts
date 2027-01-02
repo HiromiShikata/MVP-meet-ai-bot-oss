@@ -1,11 +1,6 @@
 export type RecordingStopByVoiceOptions = {
   logEvent: (message: string) => void;
-  /**
-   * Must stop accepting transcript lines synchronously when called, and
-   * resolve once the transcript output has been removed.
-   */
   discardTranscript: () => Promise<void>;
-  /** Starts discarding the recording; resolves when it is finished. */
   discardRecording: () => Promise<void>;
   reportFailure: (message: string) => void;
 };
