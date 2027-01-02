@@ -40,4 +40,40 @@ describe('buildFacilitatorInstructions configured lines', () => {
       buildFacilitatorInstructions({ ...config, spokenLines: {} }),
     ).toContain('はい、ロボットです');
   });
+
+  it.each([
+    ['with configuration', config],
+    ['without configuration', null],
+  ])(
+    'asks for fast, flat, plain Japanese speech and the 議事録 reading (%s)',
+    (_label, input) => {
+      const instructions = buildFacilitatorInstructions(input);
+
+      expect(instructions).toContain(
+        '標準語で、会社員が社内の会議で同僚に話すときの早口で話してください。',
+      );
+      expect(instructions).toContain(
+        '一秒に八拍くらいの速さで、文の間を空けず、抑揚は控えめで平らにします。',
+      );
+      expect(instructions).toContain(
+        'ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。',
+      );
+      expect(instructions).toContain('「議事録」は「ぎじろく」と読んでください。');
+    },
+  );
+
+  it('includes the custom voice description only when the config has one', () => {
+    const description = 'A calm, slightly low Japanese female voice.';
+
+    expect(
+      buildFacilitatorInstructions({
+        ...config,
+        voice: 'voice_abc123',
+        voiceDescription: description,
+      }),
+    ).toContain(description);
+    expect(
+      buildFacilitatorInstructions({ ...config, voice: 'cedar' }),
+    ).not.toContain(description);
+  });
 });

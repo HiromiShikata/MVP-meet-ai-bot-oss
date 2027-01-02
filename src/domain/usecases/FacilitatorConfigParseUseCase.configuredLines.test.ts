@@ -139,6 +139,51 @@ describe('parseFacilitatorConfig configured voice and lines', () => {
   });
 
   it.each([
+    [
+      'a custom voice id with its description',
+      { voice: 'voice_abc123', voiceDescription: 'A calm Japanese voice.' },
+      { voice: 'voice_abc123', voiceDescription: 'A calm Japanese voice.' },
+    ],
+    [
+      'a built-in voice name without a description',
+      { voice: 'harema' },
+      { voice: 'harema' },
+    ],
+  ])('parses %s', (...[, input, expected]) => {
+    expect(parse({ ...baseConfig, ...input })).toMatchObject(expected);
+  });
+
+  it.each([
+    [
+      'a custom voice id without a description',
+      { voice: 'voice_abc123' },
+      'Facilitator config field "voiceDescription" must be a non-empty string when voice is a custom voice id',
+    ],
+    [
+      'a blank description with a custom voice id',
+      { voice: 'voice_abc123', voiceDescription: '   ' },
+      'Facilitator config field "voiceDescription" must be a non-empty string when voice is a custom voice id',
+    ],
+    [
+      'a description with a built-in voice name',
+      { voice: 'cedar', voiceDescription: 'A calm voice.' },
+      'Facilitator config field "voiceDescription" is only allowed with a custom voice id',
+    ],
+    [
+      'a description without any voice',
+      { voiceDescription: 'A calm voice.' },
+      'Facilitator config field "voiceDescription" is only allowed with a custom voice id',
+    ],
+    [
+      'a voice id prefix with no id after it',
+      { voice: 'voice_' },
+      'Facilitator config field "voice" has an unsupported voice name: voice_',
+    ],
+  ])('rejects %s with the reason named', (...[, input, message]) => {
+    expect(() => parse({ ...baseConfig, ...input })).toThrow(message);
+  });
+
+  it.each([
     ['non-array lines', 'not-an-array'],
     ['non-object item', ['not-an-object']],
     ['missing scene key', [{ text: 'line' }]],
