@@ -2521,4 +2521,28 @@ describe('VoiceConsentSessionRunUseCase cost limit', () => {
     await settle();
     expect(onCostLimitReached).not.toHaveBeenCalled();
   });
+
+  it('logs a failed cost-limit stop and still closes the session', async () => {
+    const session = new FakeSession();
+    const logs: string[] = [];
+    const useCase = run(session, [], {
+      costLimitUsd: 0.1,
+      isStopped: () => false,
+      sleep: async () => {
+        session.billed = 120;
+      },
+      onCostLimitReached: async () => {
+        throw new Error('stop failed');
+      },
+      log: (message: string) => {
+        logs.push(message);
+      },
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    await settle();
+    expect(logs).toContainEqual(
+      expect.stringContaining('Cost limit stop failed: Error: stop failed'),
+    );
+    expect(session.closeCount).toBe(1);
+  });
 });

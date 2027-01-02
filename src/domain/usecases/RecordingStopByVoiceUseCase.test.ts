@@ -23,6 +23,7 @@ const flush = async (): Promise<void> => {
 const build = (input: {
   recordingDiscard?: () => Promise<void>;
   transcriptRemoval?: Deferred;
+  transcriptDiscard?: () => Promise<void>;
 }) => {
   const order: string[] = [];
   const events: string[] = [];
@@ -33,12 +34,14 @@ const build = (input: {
     logEvent: (message) => {
       events.push(message);
     },
-    discardTranscript: async () => {
-      transcriptClosed = true;
-      order.push('transcript-closed');
-      await transcriptRemoval.promise;
-      order.push('transcript-removed');
-    },
+    discardTranscript:
+      input.transcriptDiscard ??
+      (async () => {
+        transcriptClosed = true;
+        order.push('transcript-closed');
+        await transcriptRemoval.promise;
+        order.push('transcript-removed');
+      }),
     discardRecording:
       input.recordingDiscard ??
       (async () => {
@@ -127,5 +130,28 @@ describe('RecordingStopByVoiceUseCase', () => {
       expect.stringContaining('Recording stop failed: Error: ffmpeg failed'),
     ]);
     expect(order).toEqual(['transcript-closed', 'transcript-removed']);
+  });
+
+  it('reports a failed transcript removal without failing while the recording discard runs', async () => {
+    const recordingGate = deferred();
+    const { useCase, order, failures } = build({
+      transcriptDiscard: async () => {
+        throw new Error('EACCES');
+      },
+      recordingDiscard: async () => {
+        await recordingGate.promise;
+        order.push('recording-discarded');
+      },
+    });
+
+    useCase.run();
+    await flush();
+    recordingGate.resolve();
+    await flush();
+
+    expect(failures).toEqual([
+      expect.stringContaining('Transcript removal failed: Error: EACCES'),
+    ]);
+    expect(order).toEqual(['recording-discarded']);
   });
 });
