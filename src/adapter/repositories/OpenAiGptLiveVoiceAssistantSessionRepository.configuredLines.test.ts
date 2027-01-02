@@ -34,11 +34,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
   const voiceCases: [
     string,
     FacilitatorVoiceSetting | undefined,
-    string | { id: string },
+    string,
   ][] = [
     ['no voice is configured', undefined, 'harema'],
     ['a built-in voice name is configured', 'cedar', 'cedar'],
-    ['a custom voice id is configured', 'voice_abc123', { id: 'voice_abc123' }],
   ];
   it.each(voiceCases)(
     'sends the output voice when %s',

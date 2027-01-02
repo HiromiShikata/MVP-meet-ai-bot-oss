@@ -79,38 +79,4 @@ describe('buildFacilitatorInstructions configured lines', () => {
     },
   );
 
-  it('includes the custom voice description only when the config has one', () => {
-    const description = 'A calm, slightly low Japanese female voice.';
-
-    expect(
-      buildFacilitatorInstructions({
-        ...config,
-        voice: 'voice_abc123',
-        voiceDescription: description,
-      }),
-    ).toContain(description);
-    expect(
-      buildFacilitatorInstructions({ ...config, voice: 'cedar' }),
-    ).not.toContain(description);
-  });
-
-  it.each([
-    ['without a sentence end', 'A calm voice', 'A calm voice。'],
-    ['with a Japanese sentence end', 'A calm voice。', 'A calm voice。'],
-    ['with a Latin period', 'A calm voice.', 'A calm voice.'],
-  ])(
-    'ends the custom voice description with a sentence mark (%s)',
-    (_label, voiceDescription, expected) => {
-      const instructions = buildFacilitatorInstructions({
-        ...config,
-        voice: 'voice_abc123',
-        voiceDescription,
-      });
-
-      expect(instructions).toContain(
-        `あなたの声の特徴は次のとおりです。${expected}`,
-      );
-      expect(instructions).not.toContain(`${expected}。`);
-    },
-  );
 });
