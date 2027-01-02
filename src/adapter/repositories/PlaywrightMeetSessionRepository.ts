@@ -283,11 +283,12 @@ export class PlaywrightMeetSessionRepository
             throw error;
           }
           try {
+            const { video, ...audioOnlyConstraints } = constraints;
             const stream = await capture({
-              ...constraints,
+              ...audioOnlyConstraints,
               audio: {
-                ...(typeof constraints.audio === 'object'
-                  ? constraints.audio
+                ...(typeof audioOnlyConstraints.audio === 'object'
+                  ? audioOnlyConstraints.audio
                   : {}),
                 deviceId: { exact: input.deviceId },
               },
@@ -297,6 +298,14 @@ export class PlaywrightMeetSessionRepository
               throw new Error('outgoing microphone track unavailable');
             state.__meetOutgoingAudioTracks ??= [];
             state.__meetOutgoingAudioTracks.push(...outgoingAudioTracks);
+            if (video) {
+              const canvas = document.createElement('canvas');
+              canvas.width = 640;
+              canvas.height = 480;
+              const videoTrack = canvas.captureStream().getVideoTracks()[0];
+              stream.addTrack(videoTrack);
+              return new MediaStream([...stream.getAudioTracks(), videoTrack]);
+            }
             return stream;
           } catch (error) {
             const message =
