@@ -467,6 +467,116 @@ describe('voice consent reply timing', () => {
     await setup.stop();
   });
 
+  it('asks the transcription question when a resumed answer takes back the yes', async () => {
+    const setup = startConsent();
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit('session.input_transcript.delta', 'はい');
+    setup.rows[0] = { speaker: 'External Participant', text: 'はい' };
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(500);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit(
+      'session.input_transcript.delta',
+      'いや、やっぱり結構です',
+    );
+    setup.rows[0] = {
+      speaker: 'External Participant',
+      text: 'はいいや、やっぱり結構です',
+    };
+    await jest.advanceTimersByTimeAsync(1000);
+    const eventIndex = setup.transport.events.length;
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(800);
+    expect(setup.recorderStarts).toHaveLength(0);
+    expect(
+      replyInstruction(
+        setup.transport,
+        TRANSCRIPTION_CONSENT_QUESTION,
+        eventIndex,
+      ),
+    ).toBeDefined();
+    await setup.stop();
+  });
+
+  it('does not grant transcription when a resumed answer takes back the yes', async () => {
+    const setup = startConsent();
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    await answer(setup.transport, 'いいえ、録画は結構です', setup.rows);
+    await jest.advanceTimersByTimeAsync(800);
+    await finishBotVoice(setup.transport);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit('session.input_transcript.delta', 'はい');
+    setup.rows[0] = { speaker: 'External Participant', text: 'はい' };
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(500);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit(
+      'session.input_transcript.delta',
+      'いや、やっぱり結構です',
+    );
+    setup.rows[0] = {
+      speaker: 'External Participant',
+      text: 'はいいや、やっぱり結構です',
+    };
+    await jest.advanceTimersByTimeAsync(1000);
+    const eventIndex = setup.transport.events.length;
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(800);
+    expect(
+      replyInstruction(
+        setup.transport,
+        '承知いたしました。録画も文字起こしもいたしません。それでは失礼いたします。',
+        eventIndex,
+      ),
+    ).toBeDefined();
+    expect(
+      setup.transport.events.some(
+        (event) =>
+          event.type === 'session.instructions.append' &&
+          String(event.content).includes(
+            'では文字起こしだけ開始させていただきます',
+          ),
+      ),
+    ).toBe(false);
+    await setup.stop();
+  });
+
+  it('does not grant a yes whose continuation ended before the speaker was confirmed', async () => {
+    const setup = startConsent();
+    await jest.advanceTimersByTimeAsync(10);
+    await finishBotVoice(setup.transport);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit('session.input_transcript.delta', 'はい');
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(600);
+    setup.transport.emit('local.input_speech.started');
+    setup.transport.emit(
+      'session.input_transcript.delta',
+      'いや、やっぱり結構です',
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    setup.transport.emit('local.input_speech.stopped');
+    await jest.advanceTimersByTimeAsync(600);
+    setup.rows[0] = {
+      speaker: 'External Participant',
+      text: 'はいいや、やっぱり結構です',
+    };
+    const eventIndex = setup.transport.events.length;
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(setup.recorderStarts).toHaveLength(0);
+    expect(
+      replyInstruction(
+        setup.transport,
+        TRANSCRIPTION_CONSENT_QUESTION,
+        eventIndex,
+      ),
+    ).toBeDefined();
+    await setup.stop();
+  });
+
   it('grants the first answer when resumed speech has no words', async () => {
     const setup = startConsent();
     await jest.advanceTimersByTimeAsync(10);

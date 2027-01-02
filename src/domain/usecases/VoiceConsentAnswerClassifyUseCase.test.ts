@@ -56,6 +56,47 @@ describe('classifyConsentAnswer', () => {
     },
   );
 
+  it.each<{
+    utterance: string;
+    question: 'recording-and-transcription' | 'transcription';
+    answer: VoiceConsentAnswer;
+  }>([
+    ...[
+      'はい、いや、やっぱり結構です',
+      'はいいや、やっぱり結構です',
+      'はい、お願いします。いや、やっぱり結構です',
+      'はい、やっぱりだめです',
+      'はい、いいえ',
+      'はい、やっぱりやめておきます',
+    ].flatMap((utterance) => [
+      {
+        utterance,
+        question: 'recording-and-transcription' as const,
+        answer: { recording: 'refused', transcription: 'unclear' } as const,
+      },
+      {
+        utterance,
+        question: 'transcription' as const,
+        answer: { recording: 'unclear', transcription: 'refused' } as const,
+      },
+    ]),
+    {
+      utterance: 'はい、やっぱり録画もお願いします',
+      question: 'recording-and-transcription',
+      answer: { recording: 'ok', transcription: 'ok' },
+    },
+    {
+      utterance: 'はい、いやあ、結構いいですね',
+      question: 'recording-and-transcription',
+      answer: { recording: 'ok', transcription: 'ok' },
+    },
+  ])(
+    'classifies a complete answer when a yes is taken back: $utterance ($question)',
+    ({ utterance, question, answer }) => {
+      expect(classifyConsentAnswer(utterance, question)).toEqual(answer);
+    },
+  );
+
   it.each([
     'いえ、録画は結構です',
     'いや、録画は結構です',
