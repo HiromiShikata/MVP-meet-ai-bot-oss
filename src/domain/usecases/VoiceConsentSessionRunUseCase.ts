@@ -98,6 +98,8 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private closingSpokenAtMs: number | null = null;
   private stopSpeech: Promise<void> | null = null;
   private stopRequested = false;
+
+  private costLimitStopRequested = false;
   private recordStateChain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -110,6 +112,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       isStopped: () => boolean;
       log: (message: string) => void;
       onStopRequested?: () => void;
+      onCostLimitReached?: () => void | Promise<void>;
       agenda?: string;
       facilitator?: FacilitatorConfig | null;
       recorder?: {
@@ -335,14 +338,14 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
 
   private discardStoppedConversation = async (): Promise<void> => {
     try {
-      await this.options.conversationRecorder?.discard();
-    } catch (error) {
-      this.options.log(`Stop recording discard failed: ${String(error)}`);
-    }
-    try {
       await this.options.onStopRequested?.();
     } catch (error) {
       this.options.log(`Stop recording callback failed: ${String(error)}`);
+    }
+    try {
+      await this.options.conversationRecorder?.discard();
+    } catch (error) {
+      this.options.log(`Stop recording discard failed: ${String(error)}`);
     }
   };
 
@@ -597,6 +600,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private mustStop = (): boolean =>
     this.closing !== null ||
     this.options.isStopped() ||
+    this.costLimitReached();
+
+  private costLimitReached = (): boolean =>
     this.costDecider.run({
       billedSeconds: this.options.session.billedSeconds(),
       limitUsd: this.options.costLimitUsd,
@@ -648,6 +654,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           );
       }
     } finally {
+      if (
+        !this.costLimitStopRequested &&
+        this.closing === null &&
+        !this.stopRequested &&
+        this.costLimitReached()
+      ) {
+        this.costLimitStopRequested = true;
+        try {
+          await this.options.onCostLimitReached?.();
+        } catch (error) {
+          this.options.log(`Cost limit stop failed: ${String(error)}`);
+        }
+      }
       await this.close();
     }
   };

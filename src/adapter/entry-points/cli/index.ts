@@ -9,6 +9,7 @@ import { MeetingJoinAndTranscribeUseCase } from '../../../domain/usecases/Meetin
 import { MeetingSuperviseUseCase } from '../../../domain/usecases/MeetingSuperviseUseCase';
 import { MeetJoinDecideUseCase } from '../../../domain/usecases/MeetJoinDecideUseCase';
 import { RecordingStopDecideUseCase } from '../../../domain/usecases/RecordingStopDecideUseCase';
+import { RecordingStopByVoiceUseCase } from '../../../domain/usecases/RecordingStopByVoiceUseCase';
 import { FfmpegMeetingRecorder } from '../../repositories/FfmpegMeetingRecorder';
 import { FileTranscriptRepository } from '../../repositories/FileTranscriptRepository';
 import { describeSavedOutputs } from './describeSavedOutputs';
@@ -415,32 +416,25 @@ const main = async (): Promise<void> => {
 
   const browserEnvironment = { ...process.env };
   delete browserEnvironment.OPENAI_API_KEY;
-  let voiceStopRequested = false;
-  const stopRecordingByVoice = (): void => {
-    if (voiceStopRequested) {
-      return;
-    }
-    voiceStopRequested = true;
-    transcriptRepository.event(
-      'Stopping the recording and transcription on the voice request; deleting what was recorded.',
-    );
-    const discardOutput = async (): Promise<void> => {
-      try {
-        if (actualRecorder?.discard) await actualRecorder.discard();
-        else await actualRecorder?.stop();
-      } catch (error: unknown) {
-        transcriptRepository.event(`Recording stop failed: ${String(error)}`);
-      }
+  const discardRecordingOnVoiceStop = async (): Promise<void> => {
+    try {
+      if (actualRecorder?.discard) await actualRecorder.discard();
+      else await actualRecorder?.stop();
+    } finally {
       if (recording !== null && actualRecorder?.discard === undefined) {
         rmSync(recording.outputFilePath, { force: true });
       }
-      await transcriptRepository.discard();
-    };
-    void discardOutput().catch((error: unknown) => {
-      process.stderr.write(
-        `Discarding the recorded output failed: ${String(error)}\n`,
-      );
-    });
+    }
+  };
+  const recordingStopByVoice = new RecordingStopByVoiceUseCase({
+    logEvent: (message) => transcriptRepository.event(message),
+    discardTranscript: () => transcriptRepository.discard(),
+    discardRecording: discardRecordingOnVoiceStop,
+    reportFailure: (message) => process.stderr.write(`${message}\n`),
+  });
+  const stopRecordingByVoice = (): void => recordingStopByVoice.run();
+  const stopRecordingAtCostLimit = async (): Promise<void> => {
+    await actualRecorder?.stop();
   };
   const gate =
     voiceAudioDevices && voiceConsentOptions.enabled && !preJoinOnly
@@ -473,6 +467,7 @@ const main = async (): Promise<void> => {
           isStopped: () => control.stopped,
           log: (message) => transcriptRepository.event(message),
           onStopRequested: stopRecordingByVoice,
+          onCostLimitReached: stopRecordingAtCostLimit,
           agenda: flagString('voice-agenda') ?? undefined,
           facilitator: facilitatorConfig,
           recorder:
