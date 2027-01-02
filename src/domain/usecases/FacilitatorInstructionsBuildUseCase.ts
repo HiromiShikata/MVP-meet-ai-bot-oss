@@ -10,12 +10,17 @@ const SHARED_RULES =
   'ロボットかと聞かれたら、「はい、ロボットです」と答えてください。「次の質問を今すぐ一度だけ読み上げてください」と指示されたときだけ、その質問文を一度読み上げてください。質問が言い終わるまで答えず、相づちを言わないでください。名前を呼ばれただけのときや、話の途中の短い間では、返事も相づちもせず、質問や依頼を言い終わるまで待ってください。進行役の名前で呼ばれたときだけ短く答え、それ以外は黙ってください。';
 
 const SPEAKING_RULES =
-  '標準語で、会社員が社内の会議で同僚に話すときの早口で話してください。一秒に八拍くらいの速さで、文の間を空けず、抑揚は控えめで平らにします。ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。「議事録」は「ぎじろく」と読んでください。';
+  '標準語で、会社員が社内の会議で用件を急いで同僚に伝えるときの早口で話してください。一秒に九拍から十拍の速さを最後まで保ち、文と文の間も空けずに続けます。抑揚は控えめにしますが、棒読みにはしません。ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。「議事録」は「ぎじろく」と読んでください。';
+
+const SENTENCE_END_PATTERN = /[。.!?！？]$/;
+
+const withSentenceEnd = (text: string): string =>
+  SENTENCE_END_PATTERN.test(text) ? text : `${text}。`;
 
 const voiceDescriptionRules = (config: FacilitatorConfig): string =>
   config.voiceDescription === undefined
     ? ''
-    : `あなたの声の特徴は次のとおりです。${config.voiceDescription}`;
+    : `あなたの声の特徴は次のとおりです。${withSentenceEnd(config.voiceDescription)}`;
 
 const japanTimeText = (atMs: number): string => {
   const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
