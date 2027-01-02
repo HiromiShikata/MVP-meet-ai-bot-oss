@@ -1,6 +1,6 @@
 import { VoiceSpeech } from '../../entities/VoiceSpeech';
 import { VoiceConsentReply } from '../../entities/VoiceConsentReply';
-import { FacilitatorVoiceSetting } from '../../entities/FacilitatorVoice';
+import { FacilitatorVoice } from '../../entities/FacilitatorVoice';
 
 export type VoiceConsentReplyEvent = {
   reply: VoiceConsentReply;
@@ -18,7 +18,7 @@ export type VoiceSpeechDelivery = 'always' | 'unless-participant-answers';
 export interface VoiceAssistantSessionRepository {
   open: (input: {
     instructions: string;
-    voice?: FacilitatorVoiceSetting;
+    voice?: FacilitatorVoice;
   }) => Promise<void>;
   startReAsk(): void;
   participantSpokeSinceReAskStarted(): boolean;

@@ -10,9 +10,7 @@ import {
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
 import {
   FACILITATOR_DEFAULT_VOICE,
-  FacilitatorCustomVoiceId,
-  FacilitatorVoiceSetting,
-  isFacilitatorCustomVoiceId,
+  FacilitatorVoice,
 } from '../../domain/entities/FacilitatorVoice';
 
 export const OPENAI_LIVE_SESSIONS_URL =
@@ -33,15 +31,10 @@ const isBackchannel = (text: string): boolean =>
 const isBackchannelPrefix = (text: string): boolean =>
   /^(?:(?:はい|ええ|うん)[\s、。,.!?！？]*)*(?:は|え|う)$/u.test(text);
 
-const toOpenAiVoice = (
-  voice: FacilitatorVoiceSetting,
-): string | { id: FacilitatorCustomVoiceId } =>
-  isFacilitatorCustomVoiceId(voice) ? { id: voice } : voice;
-
 export const buildLiveSessionRequestBody = (input: {
   sdpOffer: string;
   instructions: string;
-  voice?: FacilitatorVoiceSetting;
+  voice?: FacilitatorVoice;
 }): string =>
   JSON.stringify({
     session: {
@@ -50,7 +43,7 @@ export const buildLiveSessionRequestBody = (input: {
       delegation: { type: 'client' },
       audio: {
         output: {
-          voice: toOpenAiVoice(input.voice ?? FACILITATOR_DEFAULT_VOICE),
+          voice: input.voice ?? FACILITATOR_DEFAULT_VOICE,
         },
       },
     },
@@ -90,7 +83,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private sessionEnded = false;
   private closingRequested = false;
   private sessionInstructions = '';
-  private sessionVoice: FacilitatorVoiceSetting | undefined;
+  private sessionVoice: FacilitatorVoice | undefined;
   private reconnectCount = 0;
   private pendingSpeechText: string | null = null;
   private pendingSpeechVersion = 0;
@@ -128,7 +121,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   open = (input: {
     instructions: string;
-    voice?: FacilitatorVoiceSetting;
+    voice?: FacilitatorVoice;
   }): Promise<void> => {
     const opening = this.startSession(input);
     void opening.catch((error) =>
@@ -141,7 +134,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   private startSession = async (input: {
     instructions: string;
-    voice?: FacilitatorVoiceSetting;
+    voice?: FacilitatorVoice;
   }): Promise<void> => {
     this.sessionInstructions = input.instructions;
     this.sessionVoice = input.voice;

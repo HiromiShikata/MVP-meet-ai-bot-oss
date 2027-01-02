@@ -2,11 +2,7 @@ import {
   FacilitatorConfig,
   FacilitatorLineSceneKey,
 } from '../entities/FacilitatorConfig';
-import {
-  FACILITATOR_VOICES,
-  FacilitatorVoiceSetting,
-  isFacilitatorCustomVoiceId,
-} from '../entities/FacilitatorVoice';
+import { FACILITATOR_VOICES } from '../entities/FacilitatorVoice';
 import { BotImageFileRepository } from './adapter-interfaces/BotImageFileRepository';
 
 export const DEFAULT_TIME_ANNOUNCEMENT_MINUTES_BEFORE_END = [10, 5];
@@ -152,47 +148,13 @@ const parseVoice = (
     return undefined;
   if (
     typeof value !== 'string' ||
-    !(
-      FACILITATOR_VOICES.includes(
-        value as (typeof FACILITATOR_VOICES)[number],
-      ) || isFacilitatorCustomVoiceId(value)
-    )
+    !FACILITATOR_VOICES.includes(value as (typeof FACILITATOR_VOICES)[number])
   ) {
     throw new Error(
       `Facilitator config field "voice" has an unsupported voice name: ${String(value)}`,
     );
   }
-  return value as FacilitatorVoiceSetting;
-};
-
-const parseVoiceDescription = (
-  record: Record<string, unknown>,
-  voice: FacilitatorConfig['voice'],
-): string | undefined => {
-  const value = record.voiceDescription;
-  const customVoice = voice !== undefined && isFacilitatorCustomVoiceId(voice);
-  if (
-    value === undefined ||
-    (typeof value === 'string' && value.trim() === '')
-  ) {
-    if (customVoice) {
-      throw new Error(
-        'Facilitator config field "voiceDescription" must be a non-empty string when voice is a custom voice id',
-      );
-    }
-    return undefined;
-  }
-  if (!customVoice) {
-    throw new Error(
-      'Facilitator config field "voiceDescription" is only allowed with a custom voice id',
-    );
-  }
-  if (typeof value !== 'string') {
-    throw new Error(
-      'Facilitator config field "voiceDescription" must be a non-empty string when voice is a custom voice id',
-    );
-  }
-  return value;
+  return value as FacilitatorConfig['voice'];
 };
 
 const parseSpokenLines = (
@@ -271,7 +233,6 @@ export const parseFacilitatorConfig = (
     );
   }
   const voice = parseVoice(record);
-  const voiceDescription = parseVoiceDescription(record, voice);
   const spokenLines = parseSpokenLines(record);
   return {
     facilitatorName: requireNonEmptyString(record, 'facilitatorName'),
@@ -300,7 +261,6 @@ export const parseFacilitatorConfig = (
       ? {}
       : { botImagePath: botImagePath as string }),
     ...(voice === undefined ? {} : { voice }),
-    ...(voiceDescription === undefined ? {} : { voiceDescription }),
     ...(spokenLines === undefined ? {} : { spokenLines }),
   };
 };

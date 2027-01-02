@@ -12,16 +12,6 @@ const SHARED_RULES =
 const SPEAKING_RULES =
   '句読点で止まらず、息継ぎもせず、一気に話してください。標準語で、会社員が社内の会議で用件を急いで同僚に伝えるときの早口で話してください。一秒に九拍から十拍の速さを最後まで保ち、文と文の間も空けずに続けます。抑揚は控えめにしますが、棒読みにはしません。ナレーションやアナウンス、接客のような、丁寧に聞かせる読み方はしません。「議事録」は「ぎじろく」と読んでください。';
 
-const SENTENCE_END_PATTERN = /[。.!?！？]$/;
-
-const withSentenceEnd = (text: string): string =>
-  SENTENCE_END_PATTERN.test(text) ? text : `${text}。`;
-
-const voiceDescriptionRules = (config: FacilitatorConfig): string =>
-  config.voiceDescription === undefined
-    ? ''
-    : `あなたの声の特徴は次のとおりです。${withSentenceEnd(config.voiceDescription)}`;
-
 const japanTimeText = (atMs: number): string => {
   const japanTime = new Date(atMs + 9 * 60 * 60 * 1000);
   const hour = japanTime.getUTCHours();
@@ -47,5 +37,5 @@ export const buildFacilitatorInstructions = (
   );
   const agenda = config.agenda.map((item) => item.title).join('、');
   const currentAgenda = config.agenda[0]?.title ?? 'なし';
-  return `${roleWithConfig(config)}${sharedRules}${SPEAKING_RULES}${voiceDescriptionRules(config)}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
+  return `${roleWithConfig(config)}${sharedRules}${SPEAKING_RULES}会議の開始時刻は${japanTimeText(config.meetingStartAtMs)}、終了時刻は${japanTimeText(config.meetingEndAtMs)}です。時刻を答えるときは、午前か午後を省かずに言ってください。正午は「正午」と言ってください。議題一覧は${agenda || 'なし'}です。現在の議題は${currentAgenda}です。設定にないことを聞かれたら「申し訳ありません。その情報は私の手元にありません。担当の者にご確認ください。」と答えてください。`;
 };
