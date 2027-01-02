@@ -163,9 +163,14 @@ export class PlaywrightMeetSessionRepository
       this.transcriptRepository.event(
         `Removed stale profile lock: ${lockName}`,
       );
+    const fakeAudioWav = this.environmentVariableReader.read(
+      'MEET_FAKE_AUDIO_WAV',
+    );
     const args = [
       '--use-fake-ui-for-media-stream',
-      '--use-fake-device-for-media-stream',
+      ...(!this.options.voiceAudioDevices || fakeAudioWav
+        ? ['--use-fake-device-for-media-stream']
+        : []),
       '--disable-blink-features=AutomationControlled',
       '--no-sandbox',
       '--hide-crash-restore-bubble',
@@ -176,9 +181,6 @@ export class PlaywrightMeetSessionRepository
       Object.keys(this.options.launchEnvironment ?? {}).length > 0;
     if (hasLaunchEnvironment)
       args.push('--window-position=0,0', '--window-size=1280,720');
-    const fakeAudioWav = this.environmentVariableReader.read(
-      'MEET_FAKE_AUDIO_WAV',
-    );
     if (fakeAudioWav)
       args.push(`--use-file-for-fake-audio-capture=${fakeAudioWav}%noloop`);
     this.context = await chromium.launchPersistentContext(profileDir, {
@@ -263,17 +265,23 @@ export class PlaywrightMeetSessionRepository
         const capture = media.getUserMedia.bind(media);
         media.getUserMedia = async (constraints) => {
           if (!constraints?.audio) return capture(constraints);
-          const input = (await media.enumerateDevices()).find(
-            (device) =>
-              device.kind === 'audioinput' &&
-              device.label === devices.micCaptureSourceName,
-          );
-          if (!input) throw new Error('Virtual Meet microphone unavailable');
           const state = window as Window & {
             __meetOutgoingAudioTracks?: MediaStreamTrack[];
             __meetOutgoingAudioTapFailures?: string[];
             reportMeetAudioTapFailure?: (message: string) => Promise<void>;
           };
+          const input = (await media.enumerateDevices()).find(
+            (device) =>
+              device.kind === 'audioinput' &&
+              device.label === devices.micCaptureSourceName,
+          );
+          if (!input) {
+            const error = new Error('Virtual Meet microphone unavailable');
+            state.__meetOutgoingAudioTapFailures ??= [];
+            state.__meetOutgoingAudioTapFailures.push(error.message);
+            void state.reportMeetAudioTapFailure?.(error.message);
+            throw error;
+          }
           try {
             const stream = await capture({
               ...constraints,
