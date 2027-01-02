@@ -73,11 +73,15 @@ export const isFastAnswer = (
 const isShortAnswer = (
   transcript: string,
   question: VoiceConsentQuestion,
-): boolean =>
-  (question === 'transcription'
-    ? /^(?:はい|ええ|うん|いいえ|いえ|いや)+$/
-    : /^(?:はい|ええ|うん)+$/
-  ).test(normalizeSpeechText(transcript));
+): boolean => {
+  const normalized = normalizeSpeechText(transcript);
+  if (question === 'transcription')
+    return /^(?:はい|ええ|うん|いいえ|いえ|いや)+$/.test(normalized);
+  return (
+    /^(?:はい|ええ|うん)+$/.test(normalized) ||
+    /^(?:いいえ|いえ|いや)+$/.test(normalized)
+  );
+};
 
 const mayDecideDuringSpeech = (
   transcript: string,
