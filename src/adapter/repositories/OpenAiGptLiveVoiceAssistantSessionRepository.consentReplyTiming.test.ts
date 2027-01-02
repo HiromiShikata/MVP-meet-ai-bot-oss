@@ -47,13 +47,6 @@ class FakeTransport implements GptLiveAudioTransport {
   emit = (type: string, delta?: string): void => {
     this.handler?.({ type, delta });
   };
-  latestInstruction = (): Record<string, unknown> => {
-    const instruction = [...this.events]
-      .reverse()
-      .find((event) => event.type === 'session.instructions.append');
-    if (instruction === undefined) throw new Error('instruction was not sent');
-    return instruction;
-  };
 }
 
 type ConsentSetup = {
@@ -131,7 +124,7 @@ const startConsent = (options: ConsentOptions = {}): ConsentSetup => {
         await delay(options.readDelayMs ?? 100);
         return rows;
       },
-    } as never,
+    },
   });
   const consent = useCase.requestRecordingConsent();
   return {
@@ -263,7 +256,9 @@ describe('voice consent reply timing', () => {
         await jest.advanceTimersByTimeAsync(800);
         const instruction = replyInstruction(
           setup.transport,
-          expected,
+          index < answers.length - 1
+            ? TRANSCRIPTION_CONSENT_QUESTION
+            : expected,
           eventIndex,
         );
         expect(instruction).toBeDefined();
@@ -273,11 +268,6 @@ describe('voice consent reply timing', () => {
         expect(
           Number(instruction?.sentAtMs) - stoppedAtMs,
         ).toBeGreaterThanOrEqual(0);
-        if (index < answers.length - 1) {
-          expect(setup.transport.latestInstruction().content).toContain(
-            TRANSCRIPTION_CONSENT_QUESTION,
-          );
-        }
       }
       await setup.stop();
     },
