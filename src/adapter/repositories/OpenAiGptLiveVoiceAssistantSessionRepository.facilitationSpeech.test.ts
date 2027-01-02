@@ -189,7 +189,10 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
     await jest.advanceTimersByTimeAsync(0);
     acknowledgeLastInstruction(transport);
     transport.handler?.({ type: 'local.output_speech.started' });
-    transport.handler?.({ type: 'session.output_transcript.delta', delta: 'Closing' });
+    transport.handler?.({
+      type: 'session.output_transcript.delta',
+      delta: 'Closing',
+    });
     transport.handler?.({ type: 'local.input_speech.started' });
     transport.handler?.({ type: 'local.output_speech.stopped' });
     transport.handler?.({
@@ -211,7 +214,8 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
     await jest.advanceTimersByTimeAsync(500);
     expect(
       speeches.some(
-        (speech) => speech.text === 'ご質問への回答です。' && speech.completed === true,
+        (speech) =>
+          speech.text === 'ご質問への回答です。' && speech.completed === true,
       ),
     ).toBe(true);
     expect(instructionSends(transport)).toHaveLength(2);
@@ -261,8 +265,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository facilitation speech', () 
       'これで終了いたします。',
     ]);
     expect(completed.map((speech) => speech.startedAtMs)).toEqual([
-      10_000,
-      12_500,
+      10_000, 12_500,
     ]);
   });
 
