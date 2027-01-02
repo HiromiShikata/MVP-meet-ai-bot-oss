@@ -7,12 +7,19 @@ const normalize = (text: string): string =>
     .replace(/[\s、。,.!！?？]/g, '')
     .toLowerCase();
 
+const isYesTakenBack = (text: string): boolean =>
+  /^(はい|ええ|うん)(?!.*録画).*((いや|いいえ|いえ|やっぱ|やはり).*(結構(です)?|(だめ|駄目|ダメ|不要|無理|嫌)(です)?|なし(です|で(お願いします)?)?|遠慮し(ます|ておきます)|やめ(ます|て(ください|おきます)?|ときます)|しないで(ください)?|困ります)|(いや|いいえ|いえ)(です)?)$/.test(
+    text,
+  );
+
 export const classifyConsentAnswer = (
   utterance: string,
   question: VoiceConsentQuestion,
 ): VoiceConsentAnswer => {
   const text = normalize(utterance);
-  const refusal = /^(いえ|いいえ|いや|いえいえ|no|nope)/i.test(text);
+  const yesTakenBack = isYesTakenBack(text);
+  const refusal =
+    /^(いえ|いいえ|いや|いえいえ|no|nope)/i.test(text) || yesTakenBack;
   const clearYes = /^(はい|ええ|うん|yes|ok|オーケー)$/i.test(text);
   const recordingRefused =
     refusal ||
@@ -51,7 +58,9 @@ export const classifyConsentAnswer = (
   const transcriptionApproved =
     /文字起こし.{0,12}(大丈夫|お願いします|して|どうぞ|許可|よい|良い|ok|オーケー)/i.test(
       text,
-    ) && !transcriptionRefused;
+    ) &&
+    !transcriptionRefused &&
+    !yesTakenBack;
   if (question === 'transcription') {
     return {
       recording: 'unclear',

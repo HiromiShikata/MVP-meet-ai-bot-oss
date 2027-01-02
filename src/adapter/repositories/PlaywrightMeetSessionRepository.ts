@@ -10,7 +10,7 @@ import {
 } from '../../domain/usecases/adapter-interfaces/MeetSessionRepository';
 import { TotpGenerator } from '../../domain/usecases/adapter-interfaces/TotpGenerator';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
-import { CaptionRowTracker } from './CaptionRowTracker';
+import { CaptionRow, CaptionRowTracker } from './CaptionRowTracker';
 import { extractCaptionRows } from './extractCaptionRows';
 import { releaseStaleChromeProfileLocks } from './ChromeProfileLockInspector';
 import {
@@ -978,6 +978,20 @@ export class PlaywrightMeetSessionRepository
     }, 400);
   };
 
+  readUnfinalizedCaptionRows = async (
+    changedSinceMs: number,
+  ): Promise<CaptionRow[]> => {
+    if (!this.page || !this.captionTracker || this.captionExtractionStopped)
+      return [];
+    try {
+      const rows = await this.page.evaluate(extractCaptionRows);
+      this.deliverFinalizedCaptionRows(rows, Date.now());
+      return this.captionTracker.unfinalizedRows(changedSinceMs);
+    } catch {
+      return [];
+    }
+  };
+
   isStillInCall = async (): Promise<boolean> => {
     if (!this.page) {
       return false;
@@ -1206,10 +1220,18 @@ export class PlaywrightMeetSessionRepository
       return;
     }
     this.captionExtractionFailureCount = 0;
-    const nowMs = Date.now() + (flush ? this.captionTracker.stableMs : 0);
-    const finalizedRows = this.captionTracker.observe(rows, nowMs);
-    for (const row of finalizedRows) {
-      this.captionOnLine({
+    this.deliverFinalizedCaptionRows(
+      rows,
+      Date.now() + (flush ? this.captionTracker.stableMs : 0),
+    );
+  };
+
+  private deliverFinalizedCaptionRows = (
+    rows: CaptionRow[],
+    nowMs: number,
+  ): void => {
+    for (const row of this.captionTracker?.observe(rows, nowMs) ?? []) {
+      this.captionOnLine?.({
         timestamp: new Date().toISOString(),
         speaker: row.speaker,
         text: row.text,

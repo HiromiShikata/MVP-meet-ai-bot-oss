@@ -29,6 +29,7 @@ const isFacilitationDelivery = (
 ): delivery is FacilitationSpeechDelivery =>
   delivery === 'facilitation-line' || delivery === 'facilitation-closing';
 export const COMPLETE_ANSWER_SETTLE_MS = 300;
+export const SHORT_ANSWER_SETTLE_MS = 500;
 export const MAX_ACTIVE_SPEECH_SETTLE_MS = 5000;
 export const MAX_SESSION_RECONNECTS = 3;
 export const SPEECH_END_QUIET_MS = 1500;
@@ -67,6 +68,27 @@ export const isFastAnswer = (
     );
   const answer = classifyConsentAnswer(trimmed, 'recording-and-transcription');
   return answer.recording !== 'unclear' || answer.transcription !== 'unclear';
+};
+
+const isShortAnswer = (
+  transcript: string,
+  question: VoiceConsentQuestion,
+): boolean =>
+  (question === 'transcription'
+    ? /^(?:はい|ええ|うん|いいえ|いえ|いや)+$/
+    : /^(?:はい|ええ|うん)+$/
+  ).test(normalizeSpeechText(transcript));
+
+const mayDecideDuringSpeech = (
+  transcript: string,
+  question: VoiceConsentQuestion,
+): boolean => {
+  const answer = classifyConsentAnswer(transcript, question);
+  return (
+    answer.recording === 'refused' ||
+    answer.transcription === 'refused' ||
+    isStopRecordingRequest(transcript)
+  );
 };
 
 const isBackchannel = (text: string): boolean =>
@@ -168,6 +190,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private pendingReplies: VoiceConsentReplyEvent[] = [];
   private waitingReply: ((reply: VoiceConsentReplyEvent) => void) | null = null;
   private collecting = false;
+  private handedOverReplyText: string | null = null;
+  private consentReplyContinuation: VoiceConsentReplyEvent | null = null;
   private consentQuestionAwaitingVoice = false;
   private participantTurnBeforeConsentVoice = false;
   private consentQuestion: VoiceConsentQuestion = 'recording-and-transcription';
@@ -327,6 +351,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
     delivery: VoiceSpeechDelivery = 'always',
   ): Promise<void> =>
     new Promise<void>((resolve) => {
+      this.handedOverReplyText = null;
+      this.consentReplyContinuation = null;
       if (
         delivery === 'unless-participant-answers' &&
         this.participantSpokeSinceReAskStarted()
@@ -414,6 +440,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       delegation_id: null,
       content: `Read the following exactly, without an introduction or explanation: <say>${request.text}</say>`,
     });
+    this.recordTiming('local.instruction.sent');
     this.speechCompletionTimer = setTimeout(() => {
       if (this.speechCompletion === request.resolve) {
         this.options.logError('No local output speech event received.');
@@ -467,6 +494,15 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   participantSpokeSinceReAskStarted = (): boolean =>
     this.participantSpeechSinceReAsk === true || this.participantIsAnswering();
 
+  hasConsentReplyContinuation = (): boolean =>
+    this.participantIsAnswering() ||
+    this.consentReplyContinuation !== null ||
+    (this.settleTimer !== null && this.hasTextAfterHandedOverReply());
+
+  private hasTextAfterHandedOverReply = (): boolean =>
+    normalizeSpeechText(this.transcriptBuffer) !==
+    (this.handedOverReplyText ?? '');
+
   private participantIsAnswering = (): boolean =>
     this.inputSpeechActive || this.pendingReplies.length > 0;
 
@@ -490,11 +526,19 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         }
         finish(null);
       }, timeoutMs);
-      const queued = this.pendingReplies.shift();
+      const queued =
+        this.consentReplyContinuation ?? this.pendingReplies.shift();
+      this.consentReplyContinuation = null;
+      if (
+        this.handedOverReplyText !== null &&
+        this.hasTextAfterHandedOverReply()
+      )
+        this.replySettledWithoutTranscriptCompletion = false;
       if (queued) {
         finish(queued);
         return;
       }
+      this.handedOverReplyText = null;
       this.collecting = true;
       this.consentQuestion = question;
       this.waitingReply = finish;
@@ -565,6 +609,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       event.type === 'session.instructions.appended' &&
       event.client_event_id === this.speechAcceptanceEventId
     ) {
+      this.recordTiming('local.instruction.accepted');
       this.speechAccepted = true;
       this.outputSpeechActiveAtAcceptance = this.outputSpeechActive;
       if (this.outputSpeechActiveAtAcceptance) {
@@ -1198,25 +1243,68 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
   private awaitedConsentQuestion = (): VoiceConsentQuestion | null =>
     this.collecting ? this.consentQuestion : null;
 
+  private answerSettleMs = (): number => {
+    const awaitedQuestion = this.awaitedConsentQuestion();
+    if (isFastAnswer(this.transcriptBuffer, awaitedQuestion))
+      return COMPLETE_ANSWER_SETTLE_MS;
+    return awaitedQuestion !== null &&
+      isShortAnswer(this.transcriptBuffer, awaitedQuestion)
+      ? SHORT_ANSWER_SETTLE_MS
+      : TRANSCRIPT_SETTLE_MS;
+  };
+
+  private recordTiming = (type: string): void =>
+    this.options.recordEvent?.({ type, atMs: Date.now() });
+
+  private handOverConsentReply = (reply: VoiceConsentReplyEvent): void => {
+    this.recordTiming('local.consent_reply.settled');
+    this.handedOverReplyText = normalizeSpeechText(this.transcriptBuffer);
+    this.deliverConsentReply(reply);
+  };
+
+  private deliverConsentReply = (reply: VoiceConsentReplyEvent): void => {
+    if (this.waitingReply) {
+      const waiter = this.waitingReply;
+      this.waitingReply = null;
+      waiter(reply);
+    } else this.pendingReplies.push(reply);
+  };
+
+  private keepConsentReplyContinuation = (
+    reply: VoiceConsentReplyEvent,
+  ): void => {
+    const earlier = this.consentReplyContinuation;
+    this.consentReplyContinuation =
+      earlier === null
+        ? reply
+        : { ...reply, utterance: `${earlier.utterance}、${reply.utterance}` };
+  };
+
   private scheduleTranscriptSettle = (): void => {
     if (this.transcriptBuffer === '') return;
     this.clearSettleTimer();
     let delay = TRANSCRIPT_SETTLE_MS;
-    if (this.inputSpeechActive) delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
-    else if (
+    if (this.inputSpeechActive) {
+      if (
+        this.collecting &&
+        !mayDecideDuringSpeech(this.transcriptBuffer, this.consentQuestion)
+      )
+        return;
+      delay = MAX_ACTIVE_SPEECH_SETTLE_MS;
+    } else if (
       this.inputSpeechStoppedAtMs !== null &&
       isAgendaHandOffRequest(this.transcriptBuffer)
     )
       delay = 0;
     else if (
       this.inputSpeechStoppedAtMs !== null &&
-      isFastAnswer(this.transcriptBuffer, this.awaitedConsentQuestion()) &&
+      this.answerSettleMs() < TRANSCRIPT_SETTLE_MS &&
       this.lastInputTranscriptAtMs !== null
     ) {
       const elapsed =
         Date.now() -
         Math.max(this.lastInputTranscriptAtMs, this.inputSpeechStoppedAtMs);
-      delay = Math.max(0, COMPLETE_ANSWER_SETTLE_MS - elapsed);
+      delay = Math.max(0, this.answerSettleMs() - elapsed);
     }
     this.settleTimer = setTimeout(() => this.settleTranscriptReply(), delay);
   };
@@ -1264,9 +1352,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
 
   private resetCallerSpeechSettleTimer = (): void => {
     const delay =
-      this.inputSpeechStoppedAtMs !== null &&
-      isFastAnswer(this.transcriptBuffer, this.awaitedConsentQuestion())
-        ? COMPLETE_ANSWER_SETTLE_MS
+      this.inputSpeechStoppedAtMs !== null
+        ? this.answerSettleMs()
         : TRANSCRIPT_SETTLE_MS;
     this.armCallerSpeechSettleTimer(delay);
   };
@@ -1340,6 +1427,7 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
       !partialConsentRefusal
     ) {
       const utterance = this.transcriptBuffer.trim();
+      const answersQuestion = this.collecting;
       this.collecting = false;
       this.replySettledWithoutTranscriptCompletion = true;
       this.utteranceListener?.({
@@ -1352,11 +1440,8 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         atMs:
           (this.inputSpeechStartedAtMs ?? Date.now()) + TRANSCRIPT_SETTLE_MS,
       };
-      if (this.waitingReply) {
-        const waiter = this.waitingReply;
-        this.waitingReply = null;
-        waiter(reply);
-      } else this.pendingReplies.push(reply);
+      if (answersQuestion) this.handOverConsentReply(reply);
+      else this.deliverConsentReply(reply);
       if (isCompleteSentence(utterance)) this.settleCallerSpeechNow();
       return;
     }
@@ -1382,16 +1467,17 @@ export class OpenAiGptLiveVoiceAssistantSessionRepository implements VoiceAssist
         utterance: normalizedUtterance,
         reply: classifyConsentUtterance(normalizedUtterance),
       });
-    if (!wasCollecting || replyWasAlreadySettled) return;
+    const continuesReply =
+      !wasCollecting &&
+      this.handedOverReplyText !== null &&
+      !['', this.handedOverReplyText].includes(normalizeSpeechText(utterance));
+    if (!continuesReply && (!wasCollecting || replyWasAlreadySettled)) return;
     const reply: VoiceConsentReplyEvent = {
       reply: classifyConsentUtterance(normalizedUtterance),
       utterance: normalizedUtterance,
       atMs: startedAtMs + TRANSCRIPT_SETTLE_MS,
     };
-    if (this.waitingReply) {
-      const waiter = this.waitingReply;
-      this.waitingReply = null;
-      waiter(reply);
-    } else this.pendingReplies.push(reply);
+    if (continuesReply) this.keepConsentReplyContinuation(reply);
+    else this.handOverConsentReply(reply);
   };
 }

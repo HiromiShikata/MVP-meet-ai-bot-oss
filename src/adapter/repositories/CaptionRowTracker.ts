@@ -118,56 +118,11 @@ export class CaptionRowTracker {
         nowMs - state.lastChangedAt >= this.stableMs &&
         state.text.trim() !== ''
       ) {
-        const trimmedText = state.text.trim();
-        const normalizedText = trimmedText.replace(/\s+/g, ' ');
-        const normalizedFinalizedText = state.finalizedText
-          ?.replace(/\s+/g, ' ')
-          .trim();
-        const matchedPrefixEndIndex = (
-          originalText: string,
-          normalizedPrefix: string,
-        ): number => {
-          let originalIndex = 0;
-          for (
-            let prefixIndex = 0;
-            prefixIndex < normalizedPrefix.length;
-            prefixIndex += 1
-          ) {
-            const prefixCharacter = normalizedPrefix[prefixIndex];
-            if (prefixCharacter === ' ') {
-              while (/\s/.test(originalText[originalIndex] ?? '')) {
-                originalIndex += 1;
-              }
-            } else {
-              originalIndex += 1;
-            }
-          }
-          return originalIndex;
-        };
-        const matchedPrefixLength = normalizedFinalizedText
-          ? matchedPrefixEndIndex(trimmedText, normalizedFinalizedText)
-          : 0;
-        const finalizedPrefixEndsWithSurrogatePair = normalizedFinalizedText
-          ? /[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(normalizedFinalizedText)
-          : false;
-        let cutIndex = matchedPrefixLength;
-        if (
-          state.finalizedText?.trim().length !== matchedPrefixLength ||
-          finalizedPrefixEndsWithSurrogatePair
-        ) {
-          while (/\s/.test(trimmedText[cutIndex] ?? '')) {
-            cutIndex += 1;
-          }
-        }
-        const text =
-          normalizedFinalizedText &&
-          normalizedText.startsWith(normalizedFinalizedText)
-            ? trimmedText.slice(cutIndex)
-            : trimmedText;
+        const text = this.textAfterFinalizedPrefix(state);
         if (text !== '') {
           returned.push({ speaker: state.speaker, text });
         }
-        state.finalizedText = trimmedText;
+        state.finalizedText = state.text.trim();
         state.returned = true;
       } else if (state.returned && state.supersededText) {
         returned.push({ speaker: state.speaker, text: state.supersededText });
@@ -175,5 +130,64 @@ export class CaptionRowTracker {
       }
     }
     return returned;
+  };
+
+  unfinalizedRows = (changedSinceMs: number): CaptionRow[] =>
+    this.states
+      .filter(
+        (state) => !state.returned && state.lastChangedAt >= changedSinceMs,
+      )
+      .map((state) => ({
+        speaker: state.speaker,
+        text: this.textAfterFinalizedPrefix(state),
+      }))
+      .filter((row) => row.text !== '');
+
+  private textAfterFinalizedPrefix = (state: CaptionRowState): string => {
+    const trimmedText = state.text.trim();
+    const normalizedText = trimmedText.replace(/\s+/g, ' ');
+    const normalizedFinalizedText = state.finalizedText
+      ?.replace(/\s+/g, ' ')
+      .trim();
+    const matchedPrefixEndIndex = (
+      originalText: string,
+      normalizedPrefix: string,
+    ): number => {
+      let originalIndex = 0;
+      for (
+        let prefixIndex = 0;
+        prefixIndex < normalizedPrefix.length;
+        prefixIndex += 1
+      ) {
+        const prefixCharacter = normalizedPrefix[prefixIndex];
+        if (prefixCharacter === ' ') {
+          while (/\s/.test(originalText[originalIndex] ?? '')) {
+            originalIndex += 1;
+          }
+        } else {
+          originalIndex += 1;
+        }
+      }
+      return originalIndex;
+    };
+    const matchedPrefixLength = normalizedFinalizedText
+      ? matchedPrefixEndIndex(trimmedText, normalizedFinalizedText)
+      : 0;
+    const finalizedPrefixEndsWithSurrogatePair = normalizedFinalizedText
+      ? /[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(normalizedFinalizedText)
+      : false;
+    let cutIndex = matchedPrefixLength;
+    if (
+      state.finalizedText?.trim().length !== matchedPrefixLength ||
+      finalizedPrefixEndsWithSurrogatePair
+    ) {
+      while (/\s/.test(trimmedText[cutIndex] ?? '')) {
+        cutIndex += 1;
+      }
+    }
+    return normalizedFinalizedText &&
+      normalizedText.startsWith(normalizedFinalizedText)
+      ? trimmedText.slice(cutIndex)
+      : trimmedText;
   };
 }
