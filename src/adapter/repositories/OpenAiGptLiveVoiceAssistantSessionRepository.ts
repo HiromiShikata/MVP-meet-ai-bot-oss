@@ -8,7 +8,10 @@ import {
   VoiceSpeechDelivery,
 } from '../../domain/usecases/adapter-interfaces/VoiceAssistantSessionRepository';
 import { GptLiveAudioTransport } from './GptLiveAudioTransport';
-import { FacilitatorVoice } from '../../domain/entities/FacilitatorVoice';
+import {
+  FACILITATOR_DEFAULT_VOICE,
+  FacilitatorVoice,
+} from '../../domain/entities/FacilitatorVoice';
 
 export const OPENAI_LIVE_SESSIONS_URL =
   'https://api.openai.com/v1/live/sessions';
@@ -38,9 +41,11 @@ export const buildLiveSessionRequestBody = (input: {
       model: GPT_LIVE_MODEL,
       instructions: input.instructions,
       delegation: { type: 'client' },
-      ...(input.voice === undefined
-        ? {}
-        : { audio: { output: { voice: input.voice } } }),
+      audio: {
+        output: {
+          voice: input.voice ?? FACILITATOR_DEFAULT_VOICE,
+        },
+      },
     },
     transport: { type: 'webrtc', sdp: input.sdpOffer },
   });
