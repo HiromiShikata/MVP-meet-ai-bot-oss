@@ -23,6 +23,17 @@ class TransportFake implements GptLiveAudioTransport {
   close = async (): Promise<void> => undefined;
 }
 
+const acceptLastSpeech = (transport: TransportFake): void => {
+  const event = [...transport.events]
+    .reverse()
+    .find((candidate) => candidate.type === 'session.instructions.append');
+  if (event === undefined) throw new Error('speech append was not sent');
+  transport.handler?.({
+    type: 'session.instructions.appended',
+    client_event_id: event.event_id,
+  });
+};
+
 const response = (): Response =>
   ({
     ok: true,
@@ -68,6 +79,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
       await repository.open({ instructions: 'instructions', voice: 'cedar' });
       const speaking = repository.speak('reconnect text');
       await Promise.resolve();
+      acceptLastSpeech(transport);
       transport.handler?.({ type: 'local.output_speech.started' });
       transport.handler?.({
         type: 'error',
@@ -76,6 +88,7 @@ describe('OpenAiGptLiveVoiceAssistantSessionRepository configured voice', () => 
       transport.handler?.({ type: 'session.closed' });
       await jest.advanceTimersByTimeAsync(10);
       transport.handler?.({ type: 'local.output_speech.stopped' });
+      await jest.advanceTimersByTimeAsync(1500);
       await speaking;
 
       expect(fetchMock).toHaveBeenCalledTimes(2);

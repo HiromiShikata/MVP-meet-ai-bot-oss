@@ -16,10 +16,15 @@ import {
 } from './adapter-interfaces/VoiceAssistantSessionRepository';
 import { VoiceConsentRecordRepository } from './adapter-interfaces/VoiceConsentRecordRepository';
 import {
+  CaptionObservationOutcome,
+  RecordingConsentCaptionWait,
   RecordingConsentGate,
   RecordingConsentScope,
 } from './adapter-interfaces/RecordingConsentGate';
-import { buildFacilitatorInstructions } from './FacilitatorInstructionsBuildUseCase';
+import {
+  buildAgendaUpdateInstruction,
+  buildFacilitatorInstructions,
+} from './FacilitatorInstructionsBuildUseCase';
 import { FacilitationRunUseCase } from './FacilitationRunUseCase';
 import {
   VoiceConsentDecideUseCase,
@@ -32,9 +37,15 @@ import {
   VoiceCaptionRow,
 } from './VoiceAnswerParticipantDecideUseCase';
 import { ConversationRecorder } from './adapter-interfaces/ConversationRecorder';
-import { classifyConsentAnswer } from './VoiceConsentAnswerClassifyUseCase';
+import {
+  classifyConsentAnswer,
+  combinedConsentReply,
+} from './VoiceConsentAnswerClassifyUseCase';
 import { MeetSessionRepository } from './adapter-interfaces/MeetSessionRepository';
-import { MeetParticipantDirectory } from './adapter-interfaces/MeetParticipantDirectory';
+import {
+  MeetParticipantDirectory,
+  UnfinalizedCaptionRow,
+} from './adapter-interfaces/MeetParticipantDirectory';
 import {
   decideParticipantSpeakerName,
   decideAnswerParticipant,
@@ -43,8 +54,12 @@ import {
   rowCarriesAnswer,
 } from './VoiceAnswerParticipantDecideUseCase';
 
-export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 0;
+export const CAPTION_ATTRIBUTION_MAX_WAIT_MS = 2000;
+export const CAPTION_OBSERVATION_MAX_WAIT_MS = 15000;
+const CAPTION_OBSERVATION_POLL_MS = 100;
 const MAX_CAPTION_ROWS = 500;
+const REPLY_WAIT_MS = 1000;
+const CONTINUATION_WAIT_MS = 200;
 
 const STOP_REQUEST_PATTERN =
   /((録画|文字起こし).{0,8}(止めて|やめて|停止して|止めろ|やめろ|停止しろ))|((止めて|やめて|停止して).{0,8}(録画|文字起こし))/;
@@ -82,8 +97,30 @@ const normalizeQuestionGuardText = (text: string): string =>
     .toLowerCase()
     .replace(/[\p{P}\p{S}\s]/gu, '');
 
+const joinConsentReplies = (
+  held: VoiceConsentReplyEvent,
+  continued: VoiceConsentReplyEvent,
+): VoiceConsentReplyEvent => ({
+  ...continued,
+  utterance: normalizeForMatch(continued.utterance).startsWith(
+    normalizeForMatch(held.utterance),
+  )
+    ? continued.utterance
+    : `${held.utterance}、${continued.utterance}`,
+});
+
+type OtherParticipantCount = {
+  value: number | null | undefined;
+  settled: Promise<void>;
+};
+
 type QuestionOutcome =
-  'ok' | 'refused' | 'both-refused' | 'undecided' | 'stopped';
+  | 'ok'
+  | 'refused'
+  | 'both-refused'
+  | 'recording-only'
+  | 'undecided'
+  | 'stopped';
 
 export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private readonly consentDecider = new VoiceConsentDecideUseCase();
@@ -94,6 +131,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private readonly facilitation: FacilitationRunUseCase | null;
   private closing: Promise<void> | null = null;
   private consentActive = false;
+  private recordingRunning = false;
   private recordingStartedAtMs: number | null = null;
   private closingSpokenAtMs: number | null = null;
   private stopSpeech: Promise<void> | null = null;
@@ -127,20 +165,68 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         | null;
     },
   ) {
-    this.facilitation = options.facilitator
+    const facilitator = options.facilitator;
+    this.facilitation = facilitator
       ? new FacilitationRunUseCase({
-          config: options.facilitator,
-          speak: (text) => options.session.speak(text),
+          config: facilitator,
+          speak: (text, delivery) => options.session.speak(text, delivery),
           log: options.log,
-          onSpoken: (text) => {
-            if (text === options.facilitator?.closingText)
+          isRecording: () => this.recordingRunning,
+          onSpoken: ({ delivery }) => {
+            if (delivery === 'facilitation-closing')
               this.closingSpokenAtMs = options.now();
           },
+          onAgendaAdvanced: (currentAgendaIndex) =>
+            options.session.appendInstructions(
+              buildAgendaUpdateInstruction(facilitator, currentAgendaIndex),
+            ),
         })
       : null;
+    this.facilitation?.holdUntilConsentSettled();
   }
 
-  requestRecordingConsent = async (): Promise<RecordingConsentScope> => {
+  requestRecordingConsent = async (
+    captionWait?: RecordingConsentCaptionWait,
+  ): Promise<RecordingConsentScope> => {
+    this.options.session.beginExclusiveSpeech();
+    try {
+      return await this.requestRecordingConsentInternal(captionWait);
+    } finally {
+      this.options.session.endExclusiveSpeech();
+      this.facilitation?.onConsentSettled();
+    }
+  };
+
+  private waitForCaptionObservation = async (
+    captionWait: RecordingConsentCaptionWait,
+  ): Promise<void> => {
+    const observation: { outcome: CaptionObservationOutcome | null } = {
+      outcome: null,
+    };
+    void captionWait.observed.then((observed) => {
+      observation.outcome = observed;
+    });
+    let elapsedMs = 0;
+    while (observation.outcome === null) {
+      if (elapsedMs >= CAPTION_OBSERVATION_MAX_WAIT_MS) {
+        captionWait.event(
+          `Caption observation did not start within ${CAPTION_OBSERVATION_MAX_WAIT_MS} ms; asking the recording question without waiting.`,
+        );
+        return;
+      }
+      await this.options.sleep(CAPTION_OBSERVATION_POLL_MS);
+      elapsedMs += CAPTION_OBSERVATION_POLL_MS;
+    }
+    if (observation.outcome === 'setup-failed') {
+      captionWait.event(
+        'Caption setup failed; asking the recording question without waiting.',
+      );
+    }
+  };
+
+  private requestRecordingConsentInternal = async (
+    captionWait?: RecordingConsentCaptionWait,
+  ): Promise<RecordingConsentScope> => {
     if (this.mustStop()) return this.finishNotGranted();
     const instructions = buildFacilitatorInstructions(
       this.options.facilitator ?? null,
@@ -167,7 +253,9 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
         this.options.log(`Participant directory unavailable: ${String(error)}`),
       );
 
-    const recording = await this.askQuestion(
+    if (captionWait !== undefined)
+      await this.waitForCaptionObservation(captionWait);
+    let recording = await this.askQuestion(
       'recording-and-transcription',
       configuredLine(
         this.options.facilitator,
@@ -176,6 +264,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       ),
     );
     await greetingSpeech;
+    if (recording === 'recording-only') {
+      if (this.mustStop()) return this.finishNotGranted();
+      const transcription = await this.askQuestion(
+        'transcription',
+        configuredLine(
+          this.options.facilitator,
+          'consentTranscriptOnly',
+          TRANSCRIPTION_CONSENT_QUESTION,
+        ),
+      );
+      recording =
+        transcription === 'ok' && !this.mustStop() ? 'ok' : 'both-refused';
+    }
     if (recording === 'ok') {
       if (this.mustStop()) return this.finishNotGranted();
       let acknowledgement: Promise<void> | null = null;
@@ -223,6 +324,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       }
       await this.options.conversationRecorder?.grantConsent();
       this.consentActive = true;
+      this.recordingRunning = true;
       void this.watchCost();
       return 'granted';
     }
@@ -320,6 +422,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private requestStop = (): void => {
     if (this.stopRequested) return;
     this.consentActive = false;
+    this.recordingRunning = false;
     this.stopRequested = true;
     this.options.log('Recording stopped by voice.');
     this.stopSpeech = this.options.session
@@ -352,15 +455,23 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private handleSpeech = (speech: VoiceSpeech): void => {
     if (speech.speakerRole === 'participant') {
       if (speech.completed)
-        this.facilitation?.onSpeechEnded(speech.startedAtMs);
-      else {
-        this.facilitation?.onSpeechStarted();
-        if (speech.text !== '')
-          this.facilitation?.onParticipantWords(this.options.now());
-      }
+        this.facilitation?.onSpeechEnded(
+          speech.startedAtMs,
+          speech.text === '' ? speech.startedAtMs : null,
+        );
+      else if (speech.text === '')
+        this.facilitation?.onSpeechStarted(speech.startedAtMs);
+      else this.facilitation?.onParticipantWords(this.options.now());
     } else if (speech.text === '') {
-      if (speech.completed) this.facilitation?.onBotVoiceEnded();
+      if (speech.completed)
+        this.facilitation?.onBotVoiceEnded(this.options.now());
       else this.facilitation?.onBotVoiceStarted();
+    } else if (speech.instructed !== true) {
+      this.facilitation?.onSelfSpokenText({
+        speechId: speech.speechId,
+        startedAtMs: speech.startedAtMs,
+        text: speech.text,
+      });
     }
     this.options.conversationRecorder?.noteSpeech(speech);
   };
@@ -374,6 +485,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     void this.options.session.speak(text);
     let questionOwed = false;
     let questionDeferred = false;
+    let heldReply: VoiceConsentReplyEvent | null = null;
     const reAsk = async (): Promise<void> => {
       await this.options.session.speak(
         configuredLine(
@@ -394,19 +506,44 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       const timeoutMs = Math.max(
         0,
         Math.min(
-          1000,
+          heldReply === null ? REPLY_WAIT_MS : CONTINUATION_WAIT_MS,
           askedAtMs + VOICE_CONSENT_NO_ANSWER_TIMEOUT_MS - this.options.now(),
         ),
       );
-      const reply = await this.options.session.waitForConsentReply(timeoutMs);
-      const otherParticipantCount =
-        await this.options.participantDirectory?.countOtherParticipants?.();
-      if (otherParticipantCount === 0) return 'stopped';
+      const otherParticipantCount = this.readOtherParticipantCount();
+      const heardReply = await this.options.session.waitForConsentReply(
+        timeoutMs,
+        question,
+      );
+      if (heardReply === null && heldReply === null)
+        await otherParticipantCount.settled;
+      if (otherParticipantCount.value === 0) return 'stopped';
       if (this.stopRequested) {
         await this.stopSpeech;
         return 'stopped';
       }
       if (this.mustStop()) return 'stopped';
+      if (
+        heardReply !== null &&
+        this.isQuestionEcho(heardReply.utterance, text)
+      )
+        continue;
+      if (
+        heardReply === null &&
+        heldReply !== null &&
+        this.replyContinues() &&
+        this.options.now() - askedAtMs < VOICE_CONSENT_NO_ANSWER_TIMEOUT_MS
+      )
+        continue;
+      const reply: VoiceConsentReplyEvent | null =
+        heldReply === null
+          ? heardReply
+          : heardReply !== null
+            ? joinConsentReplies(heldReply, heardReply)
+            : this.replyContinues()
+              ? null
+              : heldReply;
+      heldReply = null;
       const previous: VoiceConsentState = state;
       let answer: VoiceAnswerParticipantDecision | null = null;
       let event: VoiceConsentEvent;
@@ -415,23 +552,11 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           reply.utterance,
           question,
         );
-        const normalizedReply = normalizeQuestionGuardText(reply.utterance);
-        const normalizedQuestion = normalizeQuestionGuardText(text);
-        const normalizedNotHeard = normalizeQuestionGuardText(
-          configuredLine(
-            this.options.facilitator,
-            'notHeard',
-            'すみません、もう一度お伺いしてもよろしいでしょうか？',
-          ),
-        );
-        if (
-          normalizedReply === normalizedQuestion ||
-          normalizedReply === normalizedNotHeard
-        )
-          continue;
         if (
           reply.reply === 'refused' ||
-          classifiedAnswer.recording === 'refused'
+          classifiedAnswer.recording === 'refused' ||
+          (question === 'recording-and-transcription' &&
+            classifiedAnswer.transcription === 'refused')
         ) {
           event = {
             kind: 'reply',
@@ -440,7 +565,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
             atMs: reply.atMs,
           };
           state = this.consentDecider.run({ state, event });
-          void this.attributeAnswer(reply, askedAtMs)
+          void this.attributeAnswer(reply, askedAtMs, false)
             .then((attributedAnswer) =>
               this.recordState(question, state, attributedAnswer),
             )
@@ -455,7 +580,23 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
           }
           return 'refused';
         }
-        answer = await this.attributeAnswer(reply, askedAtMs);
+        const recordingOnlyAnswer =
+          question === 'recording-and-transcription' &&
+          classifiedAnswer.recording === 'ok' &&
+          classifiedAnswer.transcription === 'unclear';
+        const acceptedReply =
+          question === 'recording-and-transcription'
+            ? combinedConsentReply(classifiedAnswer)
+            : classifiedAnswer.transcription;
+        const mayGrant = acceptedReply === 'ok' || recordingOnlyAnswer;
+        answer = await this.attributeAnswer(reply, askedAtMs, mayGrant);
+        if (mayGrant && this.replyContinues()) {
+          heldReply = reply;
+          continue;
+        }
+        if (mayGrant && otherParticipantCount.value === 0) return 'stopped';
+        if (recordingOnlyAnswer && answer.participant === 'external')
+          return 'recording-only';
         event = {
           kind: 'reply',
           reply: this.consentReplyOf(
@@ -488,13 +629,68 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       state = this.consentDecider.run({ state, event });
       if (state === previous) continue;
       if (state.phase === 'asking') this.options.session.startReAsk();
-      await this.recordState(question, state, answer);
-      if (state.phase === 'asking') await reAsk();
+      const recorded = this.recordState(question, state, answer);
+      if (state.phase === 'asking') {
+        await recorded;
+        await reAsk();
+      }
     }
     if (state.phase === 'granted') return 'ok';
     if (state.phase === 'refused') return 'refused';
     return 'undecided';
   };
+
+  private replyContinues = (): boolean =>
+    this.options.session.hasConsentReplyContinuation?.() ?? false;
+
+  private isQuestionEcho = (utterance: string, question: string): boolean =>
+    [
+      question,
+      configuredLine(
+        this.options.facilitator,
+        'notHeard',
+        'すみません、もう一度お伺いしてもよろしいでしょうか？',
+      ),
+    ].some(
+      (line) =>
+        normalizeQuestionGuardText(line) ===
+        normalizeQuestionGuardText(utterance),
+    );
+
+  private readOtherParticipantCount = (): OtherParticipantCount => {
+    const count: OtherParticipantCount = {
+      value: null,
+      settled: Promise.resolve(),
+    };
+    count.settled = (async () => {
+      count.value =
+        await this.options.participantDirectory?.countOtherParticipants?.();
+    })();
+    void count.settled.catch(() => undefined);
+    return count;
+  };
+
+  private readUnfinalizedCaptionRows = async (
+    changedSinceMs: number,
+  ): Promise<UnfinalizedCaptionRow[]> => {
+    try {
+      return (
+        (await this.options.participantDirectory?.readUnfinalizedCaptionRows?.(
+          changedSinceMs,
+        )) ?? []
+      );
+    } catch {
+      return [];
+    }
+  };
+
+  private captionRowsWith = (
+    unfinalizedRows: UnfinalizedCaptionRow[],
+    atMs: number,
+  ): VoiceCaptionRow[] => [
+    ...this.captionRows,
+    ...unfinalizedRows.map((row) => ({ ...row, atMs })),
+  ];
 
   private consentReplyOf = (
     utterance: string,
@@ -504,7 +700,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     const answer = classifyConsentAnswer(utterance, question);
     const reply =
       question === 'recording-and-transcription'
-        ? answer.recording
+        ? combinedConsentReply(answer)
         : answer.transcription;
     if (reply === 'refused') return 'refused';
     if (reply === 'ok' && participant === 'external') return 'ok';
@@ -514,15 +710,19 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
   private attributeAnswer = async (
     reply: VoiceConsentReplyEvent,
     askedAtMs: number,
+    mayWaitForCaptions: boolean,
   ): Promise<VoiceAnswerParticipantDecision> => {
     let elapsedMs = 0;
-    const participantNames =
-      (await this.options.participantDirectory?.listOtherParticipantNames()) ??
-      [];
-    const activeSpeakerNames =
-      (await this.options.participantDirectory?.listActiveSpeakerNames()) ?? [];
+    const directory = this.options.participantDirectory;
+    const [participantNames, activeSpeakerNames, unfinalizedRows] =
+      await Promise.all([
+        directory?.listOtherParticipantNames() ?? [],
+        directory?.listActiveSpeakerNames() ?? [],
+        this.readUnfinalizedCaptionRows(askedAtMs),
+      ]);
+    const captionRows = this.captionRowsWith(unfinalizedRows, reply.atMs);
     const captionSpeakerName =
-      this.captionRows
+      captionRows
         .slice()
         .reverse()
         .find(
@@ -540,7 +740,7 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
     });
     let decision = this.participantDecider.run({
       utterance: reply.utterance,
-      captionRows: this.captionRows,
+      captionRows,
       fromMs: askedAtMs,
       toMs: reply.atMs,
       internalSpeakerNames: this.internalSpeakerNames(),
@@ -560,20 +760,26 @@ export class VoiceConsentSessionRunUseCase implements RecordingConsentGate {
       }
     }
     while (
+      mayWaitForCaptions &&
       decision.participant === 'unidentified' &&
+      this.externalSpeakerNames().length > 0 &&
       elapsedMs < CAPTION_ATTRIBUTION_MAX_WAIT_MS
     ) {
       const sleepMs = Math.min(
         100,
         CAPTION_ATTRIBUTION_MAX_WAIT_MS - elapsedMs,
       );
-      await this.options.sleep(sleepMs);
+      const [latestUnfinalizedRows] = await Promise.all([
+        this.readUnfinalizedCaptionRows(askedAtMs),
+        this.options.sleep(sleepMs),
+      ]);
       elapsedMs += sleepMs;
+      const toMs = reply.atMs + elapsedMs;
       decision = this.participantDecider.run({
         utterance: reply.utterance,
-        captionRows: this.captionRows,
+        captionRows: this.captionRowsWith(latestUnfinalizedRows, toMs),
         fromMs: askedAtMs,
-        toMs: reply.atMs + elapsedMs,
+        toMs,
         internalSpeakerNames: this.internalSpeakerNames(),
         externalSpeakerNames: this.externalSpeakerNames(),
       });

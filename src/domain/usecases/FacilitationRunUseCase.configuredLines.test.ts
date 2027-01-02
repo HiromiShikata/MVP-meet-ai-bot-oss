@@ -1,5 +1,8 @@
 import type { FacilitatorConfig } from '../entities/FacilitatorConfig';
-import { FacilitationRunUseCase } from './FacilitationRunUseCase';
+import {
+  CLOSING_RECORDING_END_TEXT,
+  FacilitationRunUseCase,
+} from './FacilitationRunUseCase';
 
 const baseConfig: FacilitatorConfig = {
   facilitatorName: 'Facilitator',
@@ -84,5 +87,45 @@ describe('FacilitationRunUseCase configured time lines', () => {
         19 * 60_000,
       ),
     ).resolves.toEqual(['お時間まで残り約11分です。']);
+  });
+});
+
+describe('FacilitationRunUseCase configured lines with branch behaviour', () => {
+  it('delivers the configured wrap-up line only after the consent hold settles', async () => {
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: {
+        ...baseConfig,
+        timeAnnouncementMinutesBeforeEnd: [5],
+        spokenLines: { wrapUp: 'configured five-minute announcement' },
+      },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+    });
+    useCase.holdUntilConsentSettled();
+    await useCase.tick(25 * 60_000);
+    expect(spoken).toEqual([]);
+    useCase.onConsentSettled();
+    await useCase.tick(25 * 60_000);
+    expect(spoken).toEqual(['configured five-minute announcement']);
+  });
+
+  it('appends the recording-end sentence to the configured closing line while recording', async () => {
+    await expect(
+      runAt({ ...baseConfig, closingText: 'configured closing' }, 30 * 60_000),
+    ).resolves.toEqual(['configured closing']);
+    const spoken: string[] = [];
+    const useCase = new FacilitationRunUseCase({
+      config: { ...baseConfig, closingText: 'configured closing' },
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      log: () => undefined,
+      isRecording: () => true,
+    });
+    await useCase.tick(30 * 60_000);
+    expect(spoken).toEqual([`configured closing${CLOSING_RECORDING_END_TEXT}`]);
   });
 });

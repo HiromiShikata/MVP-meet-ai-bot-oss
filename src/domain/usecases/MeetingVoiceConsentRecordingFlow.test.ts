@@ -133,6 +133,9 @@ class FlowVoiceSession implements VoiceAssistantSessionRepository {
     this.closed = true;
     this.events.push('voice-close');
   };
+  beginExclusiveSpeech = (): void => undefined;
+  endExclusiveSpeech = (): void => undefined;
+  appendInstructions = (): void => undefined;
   emitParticipantUtterance = (utterance: string): void => {
     this.utteranceListener?.({ utterance, reply: 'unclear' });
   };
@@ -174,7 +177,7 @@ const boundedSleep = (): (() => Promise<void>) => {
 };
 
 describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
-  it('starts greeting and consent without waiting for caption setup to finish', async () => {
+  it('starts the greeting without waiting for caption setup and asks the question after it finishes', async () => {
     const events: string[] = [];
     const meet = new FlowMeetSession(events);
     meet.observeCaptions = async (listener) => {
@@ -210,9 +213,9 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
     expect(events.indexOf('speak:こんにちは。')).toBeLessThan(
       events.indexOf('caption-setup-complete'),
     );
-    expect(events.indexOf(`speak:${RECORDING_CONSENT_QUESTION}`)).toBeLessThan(
-      events.indexOf('caption-setup-complete'),
-    );
+    expect(
+      events.indexOf(`speak:${RECORDING_CONSENT_QUESTION}`),
+    ).toBeGreaterThan(events.indexOf('caption-setup-complete'));
   });
 
   it('disables the Meet camera even when the facilitator has a bot image', async () => {
@@ -353,6 +356,121 @@ describe('MeetingJoinAndTranscribeUseCase voice consent recording flow', () => {
     ).toHaveLength(2);
     expect(events).toContain(
       'speak:すみません、もう一度お伺いしてもよろしいでしょうか？',
+    );
+  });
+});
+
+class CaptionSetupMeetSession extends FlowMeetSession {
+  enableError: Error | null = null;
+  languageError: Error | null = null;
+
+  override enableJapaneseCaptions = async (): Promise<void> => {
+    if (this.enableError) throw this.enableError;
+  };
+  override observeCaptions = async (): Promise<void> => {
+    this.events.push('observe-start');
+  };
+  setCaptionLanguageJapanese = async (): Promise<void> => {
+    this.events.push('language');
+    if (this.languageError) throw this.languageError;
+  };
+}
+
+describe('MeetingJoinAndTranscribeUseCase caption setup and consent order', () => {
+  const runJoin = async (input: {
+    meet: FlowMeetSession;
+    events: string[];
+    transcriptEvents: string[];
+    sleep: (milliseconds: number) => Promise<void>;
+  }): Promise<{ outcome: string }> => {
+    const voice = new FlowVoiceSession(input.events, [
+      { reply: 'refused', utterance: 'いいえ', atMs: 1100 },
+      { reply: 'refused', utterance: 'いいえ', atMs: 1200 },
+    ]);
+    const gate = new VoiceConsentSessionRunUseCase({
+      session: voice,
+      consentRecordRepository: { append: async (): Promise<void> => undefined },
+      costLimitUsd: 10,
+      now: () => 1000,
+      sleep: input.sleep,
+      isStopped: () => false,
+      log: (): void => undefined,
+      facilitator,
+    });
+    const transcript: TranscriptRepository = {
+      writeLine: (): void => undefined,
+      event: (message: string): void => {
+        input.transcriptEvents.push(message);
+      },
+    };
+    return new MeetingJoinAndTranscribeUseCase(
+      input.meet,
+      credentialRepository,
+      transcript,
+      new MeetJoinDecideUseCase(),
+      null,
+      undefined,
+      gate,
+    ).run({ config: config() });
+  };
+
+  it('starts caption observation before setting the caption language', async () => {
+    const events: string[] = [];
+    const meet = new CaptionSetupMeetSession(events);
+
+    await runJoin({
+      meet,
+      events,
+      transcriptEvents: [],
+      sleep: boundedSleep(),
+    });
+
+    expect(events).toContain('language');
+    expect(events.indexOf('language')).toBeGreaterThan(
+      events.indexOf('observe-start'),
+    );
+  });
+
+  it('keeps the consent flow running when the caption language step fails', async () => {
+    const events: string[] = [];
+    const transcriptEvents: string[] = [];
+    const meet = new CaptionSetupMeetSession(events);
+    meet.languageError = new Error('language menu missing');
+
+    const result = await runJoin({
+      meet,
+      events,
+      transcriptEvents,
+      sleep: boundedSleep(),
+    });
+
+    expect(events).toContain(`speak:${RECORDING_CONSENT_QUESTION}`);
+    expect(transcriptEvents).toContain(
+      'Caption language setup failed: language menu missing',
+    );
+    expect(result.outcome).toBe('recording-consent-not-granted');
+  });
+
+  it('asks the question at once when caption setup fails and writes its event', async () => {
+    const events: string[] = [];
+    const transcriptEvents: string[] = [];
+    const meet = new CaptionSetupMeetSession(events);
+    meet.enableError = new Error('caption button missing');
+    const sleepsMs: number[] = [];
+
+    await runJoin({
+      meet,
+      events,
+      transcriptEvents,
+      sleep: async (milliseconds: number): Promise<void> => {
+        sleepsMs.push(milliseconds);
+      },
+    });
+
+    expect(events).toContain(`speak:${RECORDING_CONSENT_QUESTION}`);
+    expect(sleepsMs.reduce((total, ms) => total + ms, 0)).toBeLessThan(1000);
+    expect(transcriptEvents).toContain(
+      'Caption setup failed; asking the recording question without waiting.',
     );
   });
 });

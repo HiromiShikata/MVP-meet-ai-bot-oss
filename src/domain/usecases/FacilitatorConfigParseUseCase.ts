@@ -140,6 +140,27 @@ const parseNameList = (
   });
 };
 
+const JAPAN_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
+const MORNING_GREETING_FROM_JST_HOUR = 5;
+const AFTERNOON_GREETING_FROM_JST_HOUR = 10;
+const EVENING_GREETING_FROM_JST_HOUR = 18;
+
+const defaultGreetingText = (meetingStartAtMs: number): string => {
+  const japanHour = new Date(
+    meetingStartAtMs + JAPAN_UTC_OFFSET_MS,
+  ).getUTCHours();
+  if (
+    japanHour >= EVENING_GREETING_FROM_JST_HOUR ||
+    japanHour < MORNING_GREETING_FROM_JST_HOUR
+  ) {
+    return 'こんばんは。本日の進行を担当します。';
+  }
+  if (japanHour < AFTERNOON_GREETING_FROM_JST_HOUR) {
+    return 'おはようございます。本日の進行を担当します。';
+  }
+  return 'こんにちは。本日の進行を担当します。';
+};
+
 const parseVoice = (
   record: Record<string, unknown>,
 ): FacilitatorConfig['voice'] => {
@@ -242,7 +263,7 @@ export const parseFacilitatorConfig = (
     greetingText: parseOptionalString(
       record,
       'greetingText',
-      'こんにちは。本日の進行を担当します。',
+      defaultGreetingText(meetingStartAtMs),
     ),
     closingText: parseOptionalString(
       record,

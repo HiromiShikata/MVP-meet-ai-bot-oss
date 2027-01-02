@@ -119,6 +119,9 @@ export class ConversationRecordUseCase implements ConversationRecorder {
     if (speech.instructed === true) {
       this.enqueue(async () => {
         this.instructedLetterCounts.push(countLetters(speech.text));
+        if (this.speakers.bot.latest !== null)
+          this.speakers.bot.unclaimedVoiceStartedAtMs = null;
+        this.speakers.bot.voiceOn = false;
       });
       return;
     }
@@ -489,10 +492,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
 
   private writeUtterance = (utterance: Utterance): void => {
     utterance.written = true;
-    this.lastWrittenAtMs = Math.max(
-      this.lastWrittenAtMs,
-      utterance.startedAtMs,
-    );
+    this.lastWrittenAtMs =
+      utterance.speakerRole === 'bot' && utterance.voiced
+        ? utterance.startedAtMs
+        : Math.max(this.lastWrittenAtMs, utterance.startedAtMs);
     this.writeEntry({
       speakerName: utterance.speakerName,
       speakerRole: utterance.speakerRole,
@@ -508,10 +511,29 @@ export class ConversationRecordUseCase implements ConversationRecorder {
   private showCaption = async (utterance: Utterance): Promise<void> => {
     const text = this.utteranceText(utterance).replace(/^[\p{P}\s]+/u, '');
     if (text === '' || !utterance.captionAllowed) return;
-    await this.options.screen?.showCaption({
-      speakerName: utterance.speakerName,
-      text,
-    });
+    await this.presentOrLog(
+      'caption',
+      () =>
+        this.options.screen?.showCaption({
+          speakerName: utterance.speakerName,
+          text,
+        }) ?? null,
+    );
+  };
+
+  private presentOrLog = async (
+    presentation: string,
+    present: () => Promise<void> | null,
+  ): Promise<void> => {
+    try {
+      await present();
+    } catch (error) {
+      this.options.log(
+        `Failed to show ${presentation} on the meeting screen; recording continues: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   };
 
   private refreshFrame = async (): Promise<void> => {
@@ -521,7 +543,10 @@ export class ConversationRecordUseCase implements ConversationRecorder {
       speakerName = await this.participantSpeakerName(null);
     if (speakerName === this.shownSpeakerName) return;
     this.shownSpeakerName = speakerName;
-    await this.options.screen?.showActiveSpeaker(speakerName);
+    await this.presentOrLog(
+      'active speaker',
+      () => this.options.screen?.showActiveSpeaker(speakerName) ?? null,
+    );
   };
 
   private writeEntry = (entry: ConversationLogEntry): void => {

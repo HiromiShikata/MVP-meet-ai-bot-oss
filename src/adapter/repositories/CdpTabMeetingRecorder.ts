@@ -32,32 +32,37 @@ export const buildTabRecordingMuxArguments = (input: {
 
 export const buildExternalAudioCaptureArguments = (input: {
   audioInputPath: string;
-}): string[] => [
-  '-y',
-  '-fflags',
-  '+genpts',
-  '-thread_queue_size',
-  '512',
-  '-f',
-  'pulse',
-  '-i',
-  'meet_mic.monitor',
-  '-thread_queue_size',
-  '512',
-  '-f',
-  'pulse',
-  '-i',
-  'meet_speaker.monitor',
-  '-filter_complex',
-  'amix=inputs=2:duration=longest:dropout_transition=0,volume=2,aresample=async=1:first_pts=0',
-  '-progress',
-  'pipe:2',
-  '-c:a',
-  'libopus',
-  '-f',
-  'webm',
-  input.audioInputPath,
-];
+  originAtMs: number;
+}): string[] => {
+  const originSeconds = (input.originAtMs / 1000).toFixed(3);
+  const aligned = (source: string): string =>
+    `[${source}]asetpts=PTS-${originSeconds}/TB,aresample=48000:async=48000:min_hard_comp=0.1:first_pts=0`;
+  return [
+    '-y',
+    '-copyts',
+    '-thread_queue_size',
+    '1024',
+    '-f',
+    'pulse',
+    '-i',
+    'meet_mic.monitor',
+    '-thread_queue_size',
+    '1024',
+    '-f',
+    'pulse',
+    '-i',
+    'meet_speaker.monitor',
+    '-filter_complex',
+    `${aligned('0:a')}[bot];${aligned('1:a')}[meeting];[bot][meeting]amix=inputs=2:duration=longest:dropout_transition=0,volume=2`,
+    '-progress',
+    'pipe:2',
+    '-c:a',
+    'libopus',
+    '-f',
+    'webm',
+    input.audioInputPath,
+  ];
+};
 
 const readLastStderrLines = (stderr: string): string =>
   stderr
@@ -232,10 +237,14 @@ export class CdpTabMeetingRecorder implements MeetingRecorder {
     audioPath: string,
   ): Promise<void> => {
     let audioProcess: ChildProcess;
+    const audioOriginAtMs = Date.now();
     try {
       audioProcess = this.spawnProcess(
         'ffmpeg',
-        buildExternalAudioCaptureArguments({ audioInputPath: audioPath }),
+        buildExternalAudioCaptureArguments({
+          audioInputPath: audioPath,
+          originAtMs: audioOriginAtMs,
+        }),
       );
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -250,8 +259,7 @@ export class CdpTabMeetingRecorder implements MeetingRecorder {
     audioProcess.stderr?.on('data', (chunk: Buffer) => {
       if (this.firstAudioSampleAtMs !== null) return;
       const progress = chunk.toString().match(/out_time_us=(\d+)/);
-      if (progress)
-        this.firstAudioSampleAtMs = Date.now() - Number(progress[1]) / 1000;
+      if (progress) this.firstAudioSampleAtMs = audioOriginAtMs;
     });
     audioProcess.stdin?.on('error', () => undefined);
     audioProcess.on('error', () => undefined);

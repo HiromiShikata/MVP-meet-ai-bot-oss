@@ -11,7 +11,7 @@ import {
 } from '../../domain/usecases/adapter-interfaces/MeetSessionRepository';
 import { TotpGenerator } from '../../domain/usecases/adapter-interfaces/TotpGenerator';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
-import { CaptionRowTracker } from './CaptionRowTracker';
+import { CaptionRow, CaptionRowTracker } from './CaptionRowTracker';
 import {
   ensureOwnerOnlyDirectory,
   OWNER_ONLY_FILE_MODE,
@@ -965,21 +965,26 @@ export class PlaywrightMeetSessionRepository
 
   enableJapaneseCaptions = async (): Promise<void> => {
     const page = this.requirePage();
-    if (!(await this.captionRegionPresent())) {
-      const clicked = await this.clickFirstByText(CAPTION_TOGGLE_LABELS, 5000);
-      if (clicked && (await this.captionRegionPresent())) {
-        this.transcriptRepository.event(`Captions enabled via "${clicked}".`);
-      } else {
-        await page.keyboard.press('Escape').catch(() => undefined);
-        await page.keyboard.press('c').catch(() => undefined);
-        this.transcriptRepository.event(
-          (await this.captionRegionPresent())
-            ? 'Captions enabled via keyboard shortcut "c".'
-            : 'Captions region not found after toggling.',
-        );
-      }
+    if (await this.captionRegionPresent()) {
+      return;
     }
-    await this.setCaptionLanguageJapanese();
+    const clicked = await this.clickFirstPresentByText(
+      CAPTION_TOGGLE_LABELS,
+      5000,
+    );
+    if (clicked !== null && (await this.waitForCaptionRegion(1500))) {
+      this.transcriptRepository.event(`Captions enabled via "${clicked}".`);
+      return;
+    }
+    if (!(await this.captionRegionPresent())) {
+      await page.keyboard.press('Escape').catch(() => undefined);
+      await page.keyboard.press('c').catch(() => undefined);
+    }
+    this.transcriptRepository.event(
+      (await this.waitForCaptionRegion(1500))
+        ? 'Captions enabled via keyboard shortcut "c".'
+        : 'Captions region not found after toggling.',
+    );
   };
 
   observeCaptions = async (
@@ -993,6 +998,20 @@ export class PlaywrightMeetSessionRepository
     this.captionTimer = setInterval(() => {
       void this.processCaptionRows();
     }, 400);
+  };
+
+  readUnfinalizedCaptionRows = async (
+    changedSinceMs: number,
+  ): Promise<CaptionRow[]> => {
+    if (!this.page || !this.captionTracker || this.captionExtractionStopped)
+      return [];
+    try {
+      const rows = await this.page.evaluate(extractCaptionRows);
+      this.deliverFinalizedCaptionRows(rows, Date.now());
+      return this.captionTracker.unfinalizedRows(changedSinceMs);
+    } catch {
+      return [];
+    }
   };
 
   isStillInCall = async (): Promise<boolean> => {
@@ -1130,18 +1149,24 @@ export class PlaywrightMeetSessionRepository
       .catch(() => false);
   };
 
-  private setCaptionLanguageJapanese = async (): Promise<void> => {
+  setCaptionLanguageJapanese = async (): Promise<void> => {
     const page = this.requirePage();
     try {
-      await this.clickFirstByText(CAPTION_SETTINGS_LABELS, 5000);
-      await page.evaluate(() => {
-        const combobox = document.querySelector(
-          '[role="combobox"][aria-label="会議の言語"], [role="combobox"][aria-label="Meeting language"]',
-        );
-        if (combobox) {
-          (combobox as HTMLElement).click();
-        }
-      });
+      await this.clickFirstPresentByText(CAPTION_SETTINGS_LABELS, 5000);
+      await this.pollUntilTrue(
+        () =>
+          page.evaluate(() => {
+            const combobox = document.querySelector(
+              '[role="combobox"][aria-label="会議の言語"], [role="combobox"][aria-label="Meeting language"]',
+            );
+            if (!combobox) {
+              return false;
+            }
+            (combobox as HTMLElement).click();
+            return true;
+          }),
+        1000,
+      );
       await page.evaluate(() => {
         const options = Array.from(
           document.querySelectorAll('[role="option"]'),
@@ -1217,10 +1242,18 @@ export class PlaywrightMeetSessionRepository
       return;
     }
     this.captionExtractionFailureCount = 0;
-    const nowMs = Date.now() + (flush ? this.captionTracker.stableMs : 0);
-    const finalizedRows = this.captionTracker.observe(rows, nowMs);
-    for (const row of finalizedRows) {
-      this.captionOnLine({
+    this.deliverFinalizedCaptionRows(
+      rows,
+      Date.now() + (flush ? this.captionTracker.stableMs : 0),
+    );
+  };
+
+  private deliverFinalizedCaptionRows = (
+    rows: CaptionRow[],
+    nowMs: number,
+  ): void => {
+    for (const row of this.captionTracker?.observe(rows, nowMs) ?? []) {
+      this.captionOnLine?.({
         timestamp: new Date().toISOString(),
         speaker: row.speaker,
         text: row.text,
@@ -1321,6 +1354,49 @@ export class PlaywrightMeetSessionRepository
       );
       return false;
     }
+  };
+
+  private waitForCaptionRegion = (timeoutMs: number): Promise<boolean> =>
+    this.pollUntilTrue(this.captionRegionPresent, timeoutMs);
+
+  private pollUntilTrue = async (
+    check: () => Promise<boolean>,
+    timeoutMs: number,
+  ): Promise<boolean> => {
+    const deadlineMs = Date.now() + timeoutMs;
+    for (;;) {
+      if (await check()) {
+        return true;
+      }
+      if (Date.now() >= deadlineMs) {
+        return false;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  private clickFirstPresentByText = async (
+    labels: string[],
+    timeout: number,
+  ): Promise<string | null> => {
+    const page = this.requirePage();
+    for (const label of labels) {
+      const locator = page
+        .locator(
+          `button:has-text("${label}"), [role="button"]:has-text("${label}"), [aria-label*="${label}"]`,
+        )
+        .first();
+      try {
+        if (!(await locator.isVisible())) {
+          continue;
+        }
+        await locator.click({ timeout });
+        return label;
+      } catch {
+        continue;
+      }
+    }
+    return null;
   };
 
   private clickFirstByText = async (

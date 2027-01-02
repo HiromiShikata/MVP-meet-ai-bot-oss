@@ -185,32 +185,49 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
           .createMediaStreamSource(stream)
           .connect(inputSpeechNode);
         const outputSpeechContext = new AudioContext();
-        const outputSpeechAnalyser = outputSpeechContext.createAnalyser();
-        outputSpeechAnalyser.fftSize = 2048;
+        const outputWorkletSource = URL.createObjectURL(
+          new Blob(
+            [
+              `class InputLevelProcessor extends AudioWorkletProcessor {
+                process(inputs) {
+                  const samples = inputs[0]?.[0] ?? [];
+                  let sumSquares = 0;
+                  for (const sample of samples) sumSquares += sample * sample;
+                  this.port.postMessage({ rms: samples.length === 0 ? 0 : Math.sqrt(sumSquares / samples.length), atMs: currentTime * 1000 });
+                  return true;
+                }
+              }
+              registerProcessor('input-level-processor', InputLevelProcessor);`,
+            ],
+            { type: 'application/javascript' },
+          ),
+        );
+        await outputSpeechContext.audioWorklet.addModule(outputWorkletSource);
+        URL.revokeObjectURL(outputWorkletSource);
+        const outputSpeechNode = new AudioWorkletNode(
+          outputSpeechContext,
+          'input-level-processor',
+        );
         const outputSilenceGain = outputSpeechContext.createGain();
         outputSilenceGain.gain.value = 0;
-        outputSpeechAnalyser
-          .connect(outputSilenceGain)
-          .connect(outputSpeechContext.destination);
+        if (outputSpeechNode.connect)
+          outputSpeechNode
+            .connect(outputSilenceGain)
+            .connect(outputSpeechContext.destination);
         let outputSpeechSource: MediaStreamAudioSourceNode | null = null;
         let outputSpeechSpeaking = false;
         let outputSpeechLastVoiceAtMs = 0;
-        let outputSpeechPolling = true;
         let inboundAudioStatisticsPolling = false;
         let inboundAudioStatisticsTimer: ReturnType<typeof setInterval> | null =
           null;
-        const outputSamples = new Float32Array(outputSpeechAnalyser.fftSize);
-        const pollOutputSpeech = () => {
-          if (!outputSpeechPolling || outputSpeechSource === null) return;
-          outputSpeechAnalyser.getFloatTimeDomainData(outputSamples);
-          let sumSquares = 0;
-          for (const sample of outputSamples) sumSquares += sample * sample;
-          const nowMs = performance.now();
+        outputSpeechNode.port.onmessage = ({
+          data,
+        }: MessageEvent<{ rms: number; atMs: number }>) => {
           const state = decideInputSpeechState({
             speaking: outputSpeechSpeaking,
             lastVoiceAtMs: outputSpeechLastVoiceAtMs,
-            rms: Math.sqrt(sumSquares / outputSamples.length),
-            nowMs,
+            rms: data.rms,
+            nowMs: data.atMs,
           });
           outputSpeechSpeaking = state.speaking;
           outputSpeechLastVoiceAtMs = state.lastVoiceAtMs;
@@ -218,7 +235,6 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
             void (window as LiveWindow).receiveLiveEvent({
               type: `local.output_speech.${state.transition}`,
             });
-          requestAnimationFrame(pollOutputSpeech);
         };
         let inputSpeechSpeaking = false;
         let inputSpeechLastVoiceAtMs = 0;
@@ -276,11 +292,10 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
           const outputStream = new MediaStream([track]);
           outputSpeechSource =
             outputSpeechContext.createMediaStreamSource(outputStream);
-          outputSpeechSource.connect(outputSpeechAnalyser);
+          outputSpeechSource.connect(outputSpeechNode);
           void outputSpeechContext.resume();
           audio.srcObject = outputStream;
           void audio.play();
-          requestAnimationFrame(pollOutputSpeech);
         };
         const channel = peer.createDataChannel('oai-events');
         const queue: string[] = [];
@@ -290,9 +305,9 @@ export class ChromiumGptLiveAudioTransport implements GptLiveAudioTransport {
           void inputSpeechContext.close();
         };
         bridge.stopOutputSpeechPolling = () => {
-          outputSpeechPolling = false;
           outputSpeechSource?.disconnect();
           outputSpeechSource = null;
+          outputSpeechNode.disconnect();
           void outputSpeechContext.close();
         };
         bridge.setOutputMuted = (muted) => {

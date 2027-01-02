@@ -5,7 +5,10 @@ import { MeetSessionRepository } from './adapter-interfaces/MeetSessionRepositor
 import { TranscriptRepository } from './adapter-interfaces/TranscriptRepository';
 import { MeetJoinDecideUseCase } from './MeetJoinDecideUseCase';
 import { ChatNoticePostDecideUseCase } from './ChatNoticePostDecideUseCase';
-import { RecordingConsentGate } from './adapter-interfaces/RecordingConsentGate';
+import {
+  CaptionObservationOutcome,
+  RecordingConsentGate,
+} from './adapter-interfaces/RecordingConsentGate';
 
 export type MeetJoinAttemptOutcome =
   | 'transcribing'
@@ -33,6 +36,16 @@ export class MeetingJoinAndTranscribeUseCase {
     readonly recordingConsentGate: RecordingConsentGate | null = null,
   ) {}
   private chatNoticeAttempted = false;
+
+  private setCaptionLanguageJapanese = async (): Promise<void> => {
+    try {
+      await this.meetSessionRepository.setCaptionLanguageJapanese?.();
+    } catch (error) {
+      this.transcriptRepository.event(
+        `Caption language setup failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
 
   run = async (input: {
     config: MeetingSessionConfig;
@@ -151,6 +164,12 @@ export class MeetingJoinAndTranscribeUseCase {
     let recordingAllowed = true;
     if (gate !== null) {
       await this.meetSessionRepository.applyRecordingLayout?.();
+      let resolveObservation: (
+        outcome: CaptionObservationOutcome,
+      ) => void = () => undefined;
+      const observed = new Promise<CaptionObservationOutcome>((resolve) => {
+        resolveObservation = resolve;
+      });
       const captionsReady = this.meetSessionRepository
         .enableJapaneseCaptions()
         .then(() =>
@@ -158,13 +177,28 @@ export class MeetingJoinAndTranscribeUseCase {
             gate.noteCaption(line);
             if (transcribing) this.transcriptRepository.writeLine(line);
           }),
-        );
-      void captionsReady.catch((error) => {
-        this.transcriptRepository.event(
-          `Caption setup failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        )
+        .then(
+          () => {
+            this.transcriptRepository.event('Caption observation started.');
+            resolveObservation('observing');
+            return true;
+          },
+          (error: unknown) => {
+            this.transcriptRepository.event(
+              `Caption setup failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            resolveObservation('setup-failed');
+            return false;
+          },
+        )
+        .then((observing) => {
+          if (observing) return this.setCaptionLanguageJapanese();
+        });
+      const consent = await gate.requestRecordingConsent({
+        observed,
+        event: (message) => this.transcriptRepository.event(message),
       });
-      const consent = await gate.requestRecordingConsent();
       if (consent === 'not-granted') {
         return {
           outcome: 'recording-consent-not-granted',
@@ -191,6 +225,7 @@ export class MeetingJoinAndTranscribeUseCase {
 
     if (gate === null) {
       await this.meetSessionRepository.enableJapaneseCaptions();
+      await this.setCaptionLanguageJapanese();
       await this.meetSessionRepository.observeCaptions((line) =>
         this.transcriptRepository.writeLine(line),
       );

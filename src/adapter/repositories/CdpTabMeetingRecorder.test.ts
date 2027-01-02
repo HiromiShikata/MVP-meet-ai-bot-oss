@@ -4,7 +4,10 @@ import { promises as fsPromises } from 'fs';
 import { PassThrough } from 'stream';
 import { CDPSession, Page } from 'playwright';
 import { TranscriptRepository } from '../../domain/usecases/adapter-interfaces/TranscriptRepository';
-import { CdpTabMeetingRecorder } from './CdpTabMeetingRecorder';
+import {
+  buildExternalAudioCaptureArguments,
+  CdpTabMeetingRecorder,
+} from './CdpTabMeetingRecorder';
 
 class FakeChildProcess extends EventEmitter {
   readonly stdin = new PassThrough();
@@ -137,6 +140,7 @@ describe('CdpTabMeetingRecorder capture origins', () => {
           muxArguments.push(args);
           queueMicrotask(() => mux.emit('close', 0));
         } else {
+          if (process === video) jest.setSystemTime(10000 + audioOffsetMs);
           process.emitSpawn();
         }
         return process as unknown as ChildProcess;
@@ -150,11 +154,11 @@ describe('CdpTabMeetingRecorder capture origins', () => {
       const started = recorder.start('/recording/meet-recording.mp4');
       await jest.advanceTimersByTimeAsync(0);
       await started;
+      jest.setSystemTime(10000);
       cdp.emit('Page.screencastFrame', {
         data: Buffer.from('frame').toString('base64'),
         sessionId: 1,
       });
-      jest.setSystemTime(10000 + audioOffsetMs + 100);
       audio.stderr.write('out_time_us=100000\n');
       await jest.advanceTimersByTimeAsync(0);
       expect(recorder.recordingOriginAtMs()).toBe(
@@ -185,6 +189,41 @@ describe('CdpTabMeetingRecorder capture origins', () => {
       );
     },
   );
+});
+
+describe('CdpTabMeetingRecorder external audio capture arguments', () => {
+  it('places each captured input on the origin clock before mixing', () => {
+    expect(
+      buildExternalAudioCaptureArguments({
+        audioInputPath: '/recording/meet-recording.mp4.audio.webm',
+        originAtMs: 1767000000123,
+      }),
+    ).toEqual([
+      '-y',
+      '-copyts',
+      '-thread_queue_size',
+      '1024',
+      '-f',
+      'pulse',
+      '-i',
+      'meet_mic.monitor',
+      '-thread_queue_size',
+      '1024',
+      '-f',
+      'pulse',
+      '-i',
+      'meet_speaker.monitor',
+      '-filter_complex',
+      '[0:a]asetpts=PTS-1767000000.123/TB,aresample=48000:async=48000:min_hard_comp=0.1:first_pts=0[bot];[1:a]asetpts=PTS-1767000000.123/TB,aresample=48000:async=48000:min_hard_comp=0.1:first_pts=0[meeting];[bot][meeting]amix=inputs=2:duration=longest:dropout_transition=0,volume=2',
+      '-progress',
+      'pipe:2',
+      '-c:a',
+      'libopus',
+      '-f',
+      'webm',
+      '/recording/meet-recording.mp4.audio.webm',
+    ]);
+  });
 });
 
 describe('CdpTabMeetingRecorder process failures', () => {

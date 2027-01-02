@@ -354,20 +354,59 @@ virtual PipeWire devices, posts no chat notice, makes no re-join, and asks aloud
 Use only for approved trials with Chrome and `pw-dump`, `pw-cli`, and `pw-link` installed. Set `OPENAI_API_KEY` and supply
 `--voice-cost-limit-usd`. GPT-Live processes audio to obtain consent before
 recording. The bot first asks 「議事録の作成のために録画と文字起こしを行って良いでしょうか？」.
-It records and captions only when that is approved. After a refusal it asks
-「では文字起こしはよろしいでしょうか？」 and, when approved, captions without recording.
-A refusal to both ends the attempt. Each answer is saved to `voice-consent.jsonl`
+It records and captions only when that is approved. An answer that names only
+recording (for example 「録画してください」) allows recording alone; the bot then asks
+「では文字起こしはよろしいでしょうか？」 once, and nothing is recorded or captioned before that
+second answer. After a refusal it asks 「では文字起こしはよろしいでしょうか？」 and, when approved,
+captions without recording. A refusal to both ends the attempt. Each answer is saved to `voice-consent.jsonl`
 with the question it answers. It asks once more after an unclear reply or 30 seconds of
-silence. The bot introduces itself with the facilitator name and company from
+silence. A complete answer that is clear for the question asked gets its reply 0.3 seconds
+after the later of the voice stop and the transcript; a partial or unclear answer waits
+1.5 seconds of quiet as before, and a participant who starts speaking again holds the reply
+until the next quiet moment. The bot introduces itself with the facilitator name and company from
 `--facilitator-config` and says it is a robot when asked. The voice session
 uses a duration-based cost estimate, not a provider-enforced spending cap.
+
+Measured on commit a84db0b in internal meetings, before the changes that followed, the time from the end
+of a participant's voice to the start of the bot's voice was: answers 1.62 to 2.83 seconds; a request to
+move to the next item 2.45 seconds; consent accepted 2.53 seconds; recording refused 3.35 seconds;
+transcription accepted 4.89 seconds; both refused 2.95 seconds; a request to stop the recording during
+the meeting 3.43 seconds. The closing started 1.82 seconds after the scheduled end, and the recording ended
+1.84 to 2.16 seconds after the last participant left.
 The facilitator runs the timeline from `--facilitator-config` during the meeting: it
 greets before the consent question, waits until `meetingStartAtMs` before joining,
 announces the remaining time `timeAnnouncementMinutesBeforeEnd` minutes before the end
 (defaults 10 and 5), hands off the next agenda item when a participant asks for the
-next item (「次の議題」「次へ」), and reads the closing at the end. It holds each line back
-for 3 seconds after the last speech, so it does not talk over a participant. It never
-posts in chat.
+next item (「次の議題」「次へ」), and reads the closing at the end. The default greeting is
+「おはようございます。本日の進行を担当します。」 when the meeting starts from 05:00 to 09:59 in Japan
+time, 「こんばんは。本日の進行を担当します。」 from 18:00 to 04:59, and
+「こんにちは。本日の進行を担当します。」 otherwise; a `greetingText` in the config replaces all three.
+A configured `voice` and configured `lines` replace the default wording only; the timing and rules below apply
+to the configured wording unchanged, and a line that is not configured keeps the default wording.
+It holds each line back so it does not talk over a participant:
+- The remaining-time announcement waits for 1.5 seconds of quiet after the last speech.
+- The closing waits for 0.7 seconds of quiet after the last participant speech, starts once the
+  meeting end time has passed, and is not spoken while an answer is owed, a participant is
+  speaking, or the bot's voice is playing. After the bot's voice ends, the closing waits 0.4 seconds
+  when the bot's last answer ends a sentence, and 1.0 second otherwise. A short pause inside the
+  participant's speech or the bot's answer does not release it. If a participant starts speaking
+  while the closing is playing, the closing stops without an apology and is repeated in full at
+  the next quiet moment; it counts as done only after the full text has been spoken.
+  While a recording runs, the closing is one utterance followed by 「録画は、皆様のご退出とともに終了いたします。」;
+  the sentence is not added when the recording was refused or stopped by voice. A cut-off closing is
+  repeated from its first word, including that sentence.
+- A next-item reply is sent at the first 50 millisecond tick after the participant's voice has
+  stopped and the transcript completes the request, with no extra wait after the voice stop. A
+  participant who resumes speaking holds it again. It is not spoken while the participant is
+  speaking, or while the bot's voice is playing or ended less than 1.0 second earlier, including
+  a short pause inside either one.
+An announcement or closing that is due is sent as soon as the quiet rule above holds, without
+waiting for the transcript settle period again. A line that is due while a participant starts
+speaking is not sent; it is sent at the next moment that has 1.5 seconds of quiet (0.7 seconds
+of quiet for the closing).
+Every facilitation line sent is recorded in the voice session event log as
+`local.facilitation_speech.sent`, with its text, its delivery kind, and the time it was sent.
+The facilitator checks the conversation every 50 milliseconds. It never posts in chat.
 Consent is attributed to the speaker of the Meet caption row that carries the answer.
 The bot's own name is taken from `botSpeakerName`; `internalSpeakerNames` is the list of
 speaker names supplied by the caller. An empty or missing list makes voice-consent mode refuse to
