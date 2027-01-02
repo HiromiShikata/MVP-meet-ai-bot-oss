@@ -95,6 +95,7 @@ const run = (
     isStopped: () => boolean;
     costLimitUsd: number;
     onStopRequested: () => void;
+    onCostLimitReached: () => void | Promise<void>;
     facilitator: FacilitatorConfig | null;
     captions: CaptionFixture[];
     log: (message: string) => void;
@@ -137,6 +138,7 @@ const run = (
       }),
     isStopped: overrides.isStopped ?? (() => sleepCallCount > 0),
     onStopRequested: overrides.onStopRequested,
+    onCostLimitReached: overrides.onCostLimitReached,
     log: overrides.log ?? (() => undefined),
     facilitator: overrides.facilitator ?? {
       ...internalFacilitator,
@@ -2728,6 +2730,7 @@ describe('VoiceConsentSessionRunUseCase external participant judgement', () => {
       utterance: '録画を止めてください',
       reply: 'unclear',
     });
+    expect(onStopRequested).toHaveBeenCalledTimes(1);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(onStopRequested).toHaveBeenCalledTimes(1);
   });
@@ -3226,5 +3229,66 @@ describe('VoiceConsentSessionRunUseCase caption observation and attribution timi
     await useCase.requestRecordingConsent();
 
     expect(sleepsMs).toEqual([]);
+  });
+});
+
+describe('VoiceConsentSessionRunUseCase cost limit', () => {
+  const settle = async (): Promise<void> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  it('stops the recording when the cost limit ends the voice session', async () => {
+    const session = new FakeSession();
+    const onCostLimitReached = jest.fn();
+    const useCase = run(session, [], {
+      costLimitUsd: 0.1,
+      isStopped: () => false,
+      sleep: async () => {
+        session.billed = 120;
+      },
+      onCostLimitReached,
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    await settle();
+    expect(onCostLimitReached).toHaveBeenCalledTimes(1);
+    expect(session.closeCount).toBe(1);
+  });
+
+  it('does not stop the recording when the session is closed before the cost limit', async () => {
+    const session = new FakeSession();
+    const onCostLimitReached = jest.fn();
+    const useCase = run(session, [], {
+      isStopped: () => false,
+      sleep: () => new Promise<void>(() => undefined),
+      onCostLimitReached,
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    await useCase.close();
+    await settle();
+    expect(onCostLimitReached).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed cost-limit stop and still closes the session', async () => {
+    const session = new FakeSession();
+    const logs: string[] = [];
+    const useCase = run(session, [], {
+      costLimitUsd: 0.1,
+      isStopped: () => false,
+      sleep: async () => {
+        session.billed = 120;
+      },
+      onCostLimitReached: async () => {
+        throw new Error('stop failed');
+      },
+      log: (message: string) => {
+        logs.push(message);
+      },
+    });
+    await expect(useCase.requestRecordingConsent()).resolves.toBe('granted');
+    await settle();
+    expect(logs).toContainEqual(
+      expect.stringContaining('Cost limit stop failed: Error: stop failed'),
+    );
+    expect(session.closeCount).toBe(1);
   });
 });
