@@ -16,7 +16,13 @@ export class RecordingStopByVoiceUseCase {
     this.options.logEvent(
       'Stopping the recording and transcription on the voice request; deleting what was recorded.',
     );
-    const transcriptDiscarded = this.options.discardTranscript();
+    const transcriptDiscarded = this.options
+      .discardTranscript()
+      .catch((error: unknown) => {
+        this.options.reportFailure(
+          `Transcript removal failed: ${String(error)}`,
+        );
+      });
     void (async (): Promise<void> => {
       try {
         await this.options.discardRecording();
